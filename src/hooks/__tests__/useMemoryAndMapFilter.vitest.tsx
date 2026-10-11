@@ -83,6 +83,39 @@ describe('Viewed persistence across map/keyword filtering', () => {
     expect(result.current.viewedList.has('2')).toBe(true)
   })
 
+  test('updates photo details in both directions when albums reuse an XML id', () => {
+    const items = [makeItem('101000'), {
+      ...makeItem('101000'),
+      album: 'another-album',
+      title: 'Another location',
+      filename: ['2021-10-10-23.jpg'],
+    }]
+    const { result } = renderHook(() => useMapFilter({ gallery: 'demo', items, indexedKeywords: [] }))
+
+    for (const index of [1, 0, 1]) {
+      act(() => result.current.selectionCoordinator.selectIndex(index, { origin: 'gallery', syncGallery: false }))
+
+      expect(result.current.memoryIndex).toBe(index)
+      expect(result.current.memoryHtml?.props.children[0].props.children).toBe(items[index].title)
+      expect(result.current.memoryHtml?.props.children[2].props.children).toBe(items[index].filename[0])
+    }
+  })
+
+  test.each([true, false])('refreshes details when a replacement photo shares its id (autoInitialView: %s)', (autoInitialView) => {
+    const first = makeItem('101000')
+    const replacement = { ...first, title: 'Replacement location', filename: ['replacement.jpg'] }
+    const refImageGallery = { current: { getCurrentIndex: () => 0 } }
+    const { result, rerender } = renderHook(
+      ({ items }) => useMemory(items, refImageGallery as any, { autoInitialView }),
+      { initialProps: { items: [first] } },
+    )
+
+    rerender({ items: [replacement] })
+
+    expect(result.current.memoryHtml?.props.children[0].props.children).toBe(replacement.title)
+    expect(result.current.memoryHtml?.props.children[2].props.children).toBe('replacement.jpg')
+  })
+
   test('viewedList unaffected by map filter toggles and bounds changes', () => {
     const items = [makeItem('1', [10, 10]), makeItem('2', [20, 20]), makeItem('3', [30, 30])]
     const { result } = renderHook(

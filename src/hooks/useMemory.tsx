@@ -20,13 +20,14 @@ const useMemory = (
   const { autoInitialView = true } = options
   const [viewedList, setViewedList] = useState<Set<string>>(new Set())
   const [details, setDetails] = useState<Item | null>(filtered[0] ?? null)
-  const lastViewedIdRef = useRef<string | null>(null)
+  const lastViewedItemRef = useRef<Item | null>(null)
 
   const setViewed: Viewed = (index: number) => {
     if (index < 0 || index >= filtered.length) return
     const item = filtered[index]
-    setDetails((previousDetails) => (previousDetails?.id === item?.id ? previousDetails : item))
-    lastViewedIdRef.current = item?.id ?? null
+    // XML ids are local to an album; different photos on Today can share one.
+    setDetails(item)
+    lastViewedItemRef.current = item
     if (!item?.id) return
     setViewedList(prev => {
       if (prev.has(item.id)) return prev
@@ -39,14 +40,13 @@ const useMemory = (
   useEffect(() => {
     if (!autoInitialView || filtered.length === 0) {
       if (filtered.length === 0) {
-        lastViewedIdRef.current = null
+        lastViewedItemRef.current = null
         setDetails((previousDetails) => (previousDetails === null ? previousDetails : null))
         return
       }
 
       if (!autoInitialView) {
-        const currentId = details?.id ?? null
-        const currentStillVisible = currentId ? filtered.some((item) => item.id === currentId) : false
+        const currentStillVisible = details !== null && filtered.includes(details)
 
         if (currentStillVisible) {
           return
@@ -56,8 +56,8 @@ const useMemory = (
         const nextIndex = galleryIndex >= 0 && galleryIndex < filtered.length ? galleryIndex : 0
         const nextItem = filtered[nextIndex] ?? filtered[0] ?? null
 
-        lastViewedIdRef.current = nextItem?.id ?? null
-        setDetails((previousDetails) => (previousDetails?.id === nextItem?.id ? previousDetails : nextItem))
+        lastViewedItemRef.current = nextItem
+        setDetails(nextItem)
       }
 
       return
@@ -68,7 +68,7 @@ const useMemory = (
     const nextIndex = galleryIndex >= 0 && galleryIndex < filtered.length ? galleryIndex : 0
     const nextItem = filtered[nextIndex]
 
-    if (!nextItem?.id || lastViewedIdRef.current === nextItem.id) {
+    if (!nextItem || lastViewedItemRef.current === nextItem) {
       return
     }
 
