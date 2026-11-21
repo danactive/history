@@ -494,8 +494,8 @@ function SplitViewer({
       style={splitStyle}
     >
       <section className={styles.left} key="splitLeft">
+        {/* Keep the fullscreen element mounted when the slide window changes. */}
         <ImageGallery
-            key={`${activeGalleryWindow.sourceVersion}:${activeGalleryWindow.generation}`}
             ref={localGalleryRef}
             onBeforeSlide={handleBeforeSlide}
             onSlide={handleSlide}

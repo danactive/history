@@ -377,6 +377,58 @@ describe('SplitViewer rendering', () => {
     expect(container.querySelectorAll('.image-gallery-slide').length).toBeLessThanOrEqual(33)
   })
 
+  it('keeps fullscreen open across gallery window changes until explicitly closed', () => {
+    vi.useFakeTimers()
+    try {
+      const items = Array.from({ length: 100 }, (_, index) => createItem(index))
+      const refImageGallery = createRef<ImageGalleryRef>()
+      let selectedIndex = 50
+      const selectionCoordinator: SelectionCoordinator = {
+        getSnapshot: () => ({ item: items[selectedIndex], index: selectedIndex, revision: 0, origin: 'gallery', cameraIntent: 'follow' }),
+        subscribe: () => () => {},
+        selectIndex: vi.fn((index) => { selectedIndex = index }),
+        selectId: vi.fn(),
+      }
+      const renderViewer = () => (
+        <SplitViewer
+          clusteredMarkers={{ labels: {}, itemFrequency: {}, itemCount: items.length }}
+          items={items}
+          refImageGallery={refImageGallery}
+          memoryIndex={selectedIndex}
+          selectionCoordinator={selectionCoordinator}
+        />
+      )
+      const { container, getByRole, rerender, unmount } = render(renderViewer())
+      const gallery = container.querySelector('.image-gallery')
+      act(() => refImageGallery.current?.fullScreen())
+
+      for (let step = 0; step < 35; step += 1) {
+        fireEvent.click(getByRole('button', { name: 'Next Slide' }))
+        rerender(renderViewer())
+        act(() => vi.advanceTimersByTime(300))
+        expect(container.querySelector('.image-gallery')).toBe(gallery)
+        expect(container.querySelector('.image-gallery-content.fullscreen')).toBeTruthy()
+        expect(container.querySelectorAll('.image-gallery-slide').length).toBeLessThanOrEqual(33)
+      }
+      expect(selectedIndex).toBe(85)
+
+      act(() => refImageGallery.current?.slideToIndex(99))
+      selectedIndex = 99
+      rerender(renderViewer())
+      fireEvent.click(getByRole('button', { name: 'Next Slide' }))
+      rerender(renderViewer())
+      expect(selectedIndex).toBe(0)
+      expect(container.querySelector('.image-gallery')).toBe(gallery)
+      expect(container.querySelector('.image-gallery-content.fullscreen')).toBeTruthy()
+
+      act(() => refImageGallery.current?.exitFullScreen())
+      expect(container.querySelector('.image-gallery-content.fullscreen')).toBeNull()
+      unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('wraps carousel navigation at both ends', () => {
     const items = Array.from({ length: 100 }, (_, index) => createItem(index))
     const selectionCoordinator: SelectionCoordinator = {
