@@ -10,7 +10,6 @@ import { getInbox, querySchema } from './query'
 import { findingSchema, inboxReturn } from './model'
 import { exactItem, stageSuggestion } from './review'
 import { acquireLock } from './lock'
-import { launchAgent } from './schedule'
 import { atomicJson, readJson, stateDirectory } from './files'
 
 const roots: string[] = []
@@ -138,16 +137,13 @@ test('resumes checkpoints, coalesces full requests, and never steals a sleeping 
   expect((await scanStatus(root)).mode).toBe('full')
 })
 
-test('calendar schedule uses absolute escaped paths and weekly full due dates', () => {
-  const plist = launchAgent('/tmp/History & Photos', '/usr/local/bin/node')
-  expect(plist).toContain('StartCalendarInterval')
-  expect(plist).toContain('History &amp; Photos')
-  expect(plist).not.toContain('KeepAlive')
-  expect(plist).not.toContain('caffeinate')
-  expect(() => launchAgent('/tmp/project', '/bin/node', 60)).toThrow()
+test('scheduled scans select weekly full due dates', () => {
   expect(scheduledMode(null)).toBe('full')
   expect(scheduledMode({ version: 1, generation: 'x', completedAt: '', lastFullAt: new Date().toISOString(), tagsConfigured: false,
     shards: [] })).toBe('incremental')
+  const now = Date.now()
+  expect(scheduledMode({ version: 1, generation: 'x', completedAt: '',
+    lastFullAt: new Date(now - 7 * 86400000).toISOString(), tagsConfigured: false, shards: [] }, now)).toBe('full')
 })
 
 test('rebuilds corrupt derived snapshots and checkpoints without altering source XML', async () => {

@@ -1,8 +1,10 @@
+# curation-scanning Specification
+
 ## Purpose
 
-Analyze local library metadata independently of page rendering and provide durable, trustworthy curation results through scheduled and manual scans on the owner's awake Mac.
+Analyze local library metadata independently of page rendering and provide durable, trustworthy curation results through scheduled and manual scans in a standalone local Node.js process.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Standalone local scans
 
@@ -17,23 +19,36 @@ The scanner SHALL support full and incremental analysis of configured local meta
 - **WHEN** the owner opens or filters stored findings
 - **THEN** the page receives a bounded result page and no full-library analysis starts
 
-### Requirement: Scheduled execution while awake
+### Requirement: Opt-in Node.js scheduling
 
-Scheduling SHALL be opt-in, configurable, and run in the owner's logged-in macOS user session without waking the Mac or preventing sleep. The default SHALL request hourly incremental scans and a full scan when the last successful full scan is at least seven days old or absent. Missed sleep intervals SHALL coalesce into one catch-up invocation after wake rather than replay every missed run. Setup SHALL provide validation, logs, and disable/uninstall instructions.
+Scheduling SHALL use an explicitly started standalone Node.js process without requiring an OS scheduler, browser, or Next.js server. It SHALL validate configuration and source access before scanning, run once on startup, then request hourly scans at a configurable minute (default 15). Each invocation SHALL choose full analysis when the last successful full scan is at least seven days old or absent, and incremental analysis otherwise. Only a successful full scan SHALL reset that due date.
 
-#### Scenario: Overnight sleep
-- **WHEN** several scheduled times pass while the Mac sleeps
-- **THEN** no scan wakes or keeps awake the Mac
-- **AND** the scheduler requests one catch-up invocation after wake
+Delayed timer callbacks SHALL trigger one invocation rather than replay all missed intervals. The scheduler SHALL wait for its scan invocation to finish before scheduling the next future hourly slot. It SHALL NOT wake the computer or prevent sleep. No scheduled work SHALL occur while the process is stopped. Documentation SHALL explain starting, stopping, terminal logs, restart behavior, and persistent status inspection.
+
+#### Scenario: Delayed process resumes
+- **WHEN** several hourly slots pass while the Node.js process is suspended or its scan is still running
+- **THEN** the scheduler does not replay a backlog or overlap its scan invocations
+- **AND** after the invocation completes it schedules the next future hourly slot
 
 #### Scenario: Full scan overdue
 - **WHEN** the next scheduled invocation finds no successful full scan within seven days
 - **THEN** it chooses full analysis instead of incremental analysis
 - **AND** only a successful full scan resets that due date
 
-#### Scenario: Scheduler not installed
-- **WHEN** the app is built or the inbox is opened before scheduler setup
-- **THEN** no scheduled job is installed automatically and manual scanning remains available in local-admin mode
+#### Scenario: Explicit start and restart
+- **WHEN** the owner starts or restarts the scheduler command
+- **THEN** it validates setup and requests one immediate scan before entering the hourly schedule
+- **AND** building the app or opening the inbox does not install or start a scheduled job
+
+#### Scenario: Stop the scheduler
+- **WHEN** the scheduler receives SIGINT or SIGTERM
+- **THEN** any pending timer is canceled and no further scheduled scans begin
+- **AND** any active scan is allowed to finish before the process exits
+
+#### Scenario: Scan failure
+- **WHEN** a scheduled scan fails
+- **THEN** the failure is reported and the existing last-good snapshot remains available
+- **AND** the scheduler attempts another scan at the next hourly slot
 
 ### Requirement: Manual requests and exclusive workers
 

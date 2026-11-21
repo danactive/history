@@ -7,6 +7,7 @@ vi.mock('swr', () => ({
 }))
 
 import Fields, { parseDMS, parseLatInput } from '../Fields'
+import { useEditCountPill } from '../useEditCountPill'
 import type { RawXmlAlbum, RawXmlItem } from '../../../types/common'
 
 const toDecimal = (degrees: number, minutes: number, seconds: number) => (
@@ -108,6 +109,36 @@ function renderFields() {
 describe('XML export and persistence', () => {
   afterEach(() => {
     vi.restoreAllMocks()
+  })
+
+  test('saves current edits directly before and after an optional XML preview', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ saved: true }) })
+    vi.stubGlobal('fetch', fetchMock)
+    function Editor() {
+      const edits = useEditCountPill()
+      return React.createElement(Fields, {
+        gallery: 'demo', album: 'sample', xmlAlbum,
+        item: edits.getItemWithEdits(item),
+        onItemUpdate: edits.handleItemUpdate,
+        onXmlGenerated: edits.handleXmlGenerated,
+        applyEditsToItems: edits.applyEditsToItems,
+        children: React.createElement('div', null, 'Preview'),
+      })
+    }
+    render(React.createElement(Editor))
+    expect(screen.getByRole('button', { name: 'Save XML' })).toBeEnabled()
+    expect(screen.queryByRole('textbox', { name: 'Generated XML' })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByPlaceholderText('City'), { target: { value: 'Victoria' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save XML' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('XML saved'))
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).xml).toContain('<photo_city>Victoria</photo_city>')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Generate XML' }))
+    fireEvent.change(screen.getByPlaceholderText('City'), { target: { value: 'Nanaimo' } })
+    expect(screen.getByRole('button', { name: 'Save XML' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save XML' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('XML saved'))
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body).xml).toContain('<photo_city>Nanaimo</photo_city>')
   })
 
   test('generates an exportable XML snapshot without saving it', () => {

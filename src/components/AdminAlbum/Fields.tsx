@@ -355,11 +355,9 @@ export default function Fields(
           <Button onClick={generateXml} variant="solid" color="primary">
             Generate XML
           </Button>
-          {xmlOutput && (
-            <Button onClick={saveXml} variant="solid" color="success" loading={saveStatus === 'saving'}>
-              Save XML
-            </Button>
-          )}
+          <Button type="button" onClick={saveXml} variant="solid" color="success" loading={saveStatus === 'saving'} disabled={!xmlAlbum}>
+            Save XML
+          </Button>
         </Stack>
         {children}
         {xmlOutput && (
@@ -372,10 +370,10 @@ export default function Fields(
               maxRows={20}
               placeholder="Generated XML will appear here"
             />
-            {saveStatus === 'saved' && <div role="status">XML saved</div>}
-            {saveError && <div role={saveStatus === 'error' ? 'alert' : 'status'}>{saveError}</div>}
           </>
         )}
+        {saveStatus === 'saved' && <div role="status">XML saved</div>}
+        {saveError && <div role={saveStatus === 'error' ? 'alert' : 'status'}>{saveError}</div>}
       </Stack>
     </>
   )

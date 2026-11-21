@@ -16,10 +16,10 @@
 - [x] 2.5 Add scoped rechecks with dependent aggregate refresh; verify a successful fix resolves only after publication, an unreadable gallery is not removed, and failed first/later runs report coverage accurately.
 - [x] 2.6 Add `scripts/curation-scan.ts` and package entry points for incremental, full, scheduled-due, status, and scoped recheck operations; verify operation without Next.js, classifier, or network and compare XML/media hashes before and after fixture scans.
 
-## 3. macOS scheduling and local controls
+## 3. Node.js scheduling and local controls
 
-- [x] 3.1 Provide a configurable user LaunchAgent template with hourly calendar triggers, background priority, absolute runtime/project paths, and weekly-full due selection; verify template linting and tests for overdue full scans and coalesced catch-up selection without wake assertions.
-- [x] 3.2 Add setup validation and install/uninstall instructions covering the logged-in session, runtime moves, logs, sleep, resume, and rollback; verify documented commands with a temporary test agent when explicitly authorized, and never install an agent during build or page load.
+- [x] 3.1 Provide an opt-in standalone Node.js scheduler with immediate startup, configurable hourly timing, and existing weekly-full due selection; verify invalid minutes, hourly execution, delayed timer coalescing, and non-overlap with automated tests.
+- [x] 3.2 Validate source/configuration and writable state before startup; document running, stopping, logs, restart, and failure behavior without OS installation. Verify fixture setup failures and document the actual npm command.
 - [x] 3.3 Add validated local-admin runtime configuration and protected no-store status/findings endpoints with bounded pagination; verify disabled/hosted mode exposes neither private index nor execution controls and malformed inputs are rejected.
 - [x] 3.4 Add scan/recheck POST endpoints that promptly enqueue and start the shared detached local worker using fixed executable arguments; verify cross-origin rejection, startup errors, returned run identifiers, and progress continuing after the browser closes.
 
@@ -41,11 +41,11 @@
 
 - [x] 6.1 Add a synthetic multi-gallery end-to-end review flow covering place search, suggestion acceptance, explicit save, verification, and return navigation; verify source/XML fidelity, no automatic repairs, and preserved public Visited/filter behavior.
 - [x] 6.2 Exercise a large synthetic library and worker failure/resume cycle; record scan duration, peak memory, and inbox response behavior, confirming bounded page payloads and absence of request-time full scans.
-- [ ] 6.3 Verify the scheduler's awake/sleep/wake behavior on macOS using a temporary fixture-backed agent with explicit authorization; record skipped manual checks honestly, validate coalesced wake catch-up, and unload the test agent afterward.
+- [x] 6.3 Verify Node.js scheduler cancellation, delayed timers, non-overlap, failure recovery, and fixture-backed full/incremental scans on restart with automated tests; confirm source XML stays unchanged and no OS scheduler artifact is generated.
 - [x] 6.4 Run focused Vitest suites, then `rtk npm run lint:ci`, `rtk npm run test:ci`, `rtk npm run typecheck`, and `rtk npm run build`; record outcomes and ensure generated public output contains no private scan index.
 - [x] 6.5 Document local setup, initial full scan, configurable scheduling, review/save semantics, raw neighbourhood-label limitations, concurrent external-edit limitations, and rollback; verify documentation matches actual commands and run `rtk openspec validate curation-inbox --strict`.
 
-Verification results and the outstanding live scheduler check are recorded in [verification.md](verification.md).
+Verification results, including the replacement Node.js scheduler checks, are recorded in [verification.md](verification.md).
 
 ## 7. Today-first refinement
 

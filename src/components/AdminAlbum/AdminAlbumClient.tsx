@@ -151,12 +151,13 @@ export default function AdminAlbumClient(
     }
   }
 
-  const handleClassifierDescription = (descriptionValue: string) => {
+  const handleClassifierDescription = (descriptionValue: string, referenceName: string) => {
     const currentItem = getItemWithEdits(item) ?? item
     if (!currentItem) return
     handleItemUpdateWrapper({
       ...currentItem,
       photo_desc: appendPhotoDescription(currentItem.photo_desc, descriptionValue),
+      ref: { name: referenceName, source: 'wikipedia' },
     })
   }
 
@@ -326,7 +327,7 @@ export default function AdminAlbumClient(
   }, [currentIndex, items])
 
   return (
-    <form>
+    <form style={{ display: 'flex', flexDirection: 'column', height: '100dvh', overflow: 'hidden' }}>
       {review && <CurationReview finding={review.finding} returnTo={review.returnTo} gallery={currentGallery}
         album={album?.name ?? ''} items={items} revision={revision} getEdited={getItemWithEdits}
         onAccept={updated => {
@@ -342,6 +343,7 @@ export default function AdminAlbumClient(
         sx={{
           alignItems: 'center',
           marginBottom: 2,
+          flexShrink: 0,
         }}
       >
         <label htmlFor="search-filename">Search Filename</label>
@@ -391,8 +393,8 @@ export default function AdminAlbumClient(
       </Stack>
       {error && <div>{JSON.stringify(error)}</div>}
       {!error && data ? (
-        <Stack direction="row" spacing={2} sx={{ alignItems: 'flex-start' }}>
-          <Stack ref={thumbsContainerRef} sx={{ flex: 1, minWidth: 0 }}>
+        <Stack direction="row" spacing={2} sx={{ alignItems: 'flex-start', flex: 1, minHeight: 0, pb: 2 }}>
+          <Stack ref={thumbsContainerRef} sx={{ flex: 1, minWidth: 0, maxHeight: '100%', overflowY: 'auto' }}>
             <Thumbs
               xmlAlbum={data}
               gallery={currentGallery}
@@ -404,12 +406,10 @@ export default function AdminAlbumClient(
           {item && (
             <Stack
               sx={{
-                position: 'sticky',
-                top: 16,
                 alignSelf: 'flex-start',
                 width: '36rem',
                 flexShrink: 0,
-                maxHeight: 'calc(100dvh - 32px)',
+                maxHeight: '100%',
                 overflowY: 'auto',
                 overflowX: 'hidden',
                 overscrollBehavior: 'contain',

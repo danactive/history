@@ -42,53 +42,38 @@ The second command requests a recheck of the indicated album and dependent aggre
 
 Inbox saves check the loaded album revision. If another application save or external edit changed it, refresh/review rather than overwrite it. Pending edits remain available on a conflict. Avoid editing the same XML concurrently in an external program: application locks coordinate History writers, but cannot make an external filesystem writer transactional.
 
-## Scheduling on an awake Mac
+## Scheduling with Node.js
 
-Scheduling is opt-in. Nothing is installed on build, page load, or scan. Generate a LaunchAgent template after verifying a manual scan:
+Scheduling is opt-in. Start the standalone Node.js process in a terminal after verifying a manual scan:
 
 ```sh
 npm run curation:schedule
-plutil -lint .history/curation/ca.domaindesign.history.curation.plist
 ```
 
-The template contains absolute Node, TypeScript runner, and project paths. Generation checks executable/file access, configured gallery/album XML, local configuration, and writable state storage. Use `-- --minute 30` to change the default minute 15. For another calendar cadence, edit `StartCalendarInterval` in the prepared plist using `man launchd.plist` before installation.
+It validates configured gallery/album XML, local configuration, and writable state storage, runs once immediately, then scans hourly at minute 15. Use `npm run curation:schedule -- --minute 30` to change the minute, or `-- --root /absolute/project/path` to select a different library root. The minute must be an integer from 0 through 59.
 
-Install it in the logged-in user's session:
+Each invocation chooses incremental analysis unless the last successful full scan is seven days old or absent. Delayed timers cause one catch-up invocation rather than a backlog of missed runs. A long scan finishes before another hourly timer is scheduled. Manual requests share the existing exclusive worker and coalesced request queue, preserving pending full requests.
 
-```sh
-mkdir -p "$HOME/Library/LaunchAgents"
-cp .history/curation/ca.domaindesign.history.curation.plist "$HOME/Library/LaunchAgents/"
-launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/ca.domaindesign.history.curation.plist"
-```
+Leave the Node.js process running for periodic scans; it needs no browser or Next.js server. It does not install an OS service, start at login, wake the computer, or prevent sleep. No scans run while the process is stopped. Restarting it performs one immediate scan. A sleeping process resumes when the operating system allows it to run; no exact wake-time guarantee is made.
 
-The default requests one hourly scan. Each scheduled invocation chooses incremental analysis unless the last successful full scan is seven days old or absent. Missed calendar firings during sleep coalesce into one invocation on wake. The agent does not wake the Mac, prevent sleep, or run outside the logged-in user's session. It needs no browser or web server. Overlapping requests coalesce, and a pending full request is preserved. Manual requests use the same worker.
+Press **Ctrl+C** (or send SIGTERM) to stop. Any active scan finishes before the process exits, and no further scans are scheduled. Build, page load, and manual scans never start this scheduler automatically.
 
-Inspect scheduling and scan state:
+Run identifiers and failures are printed in the terminal. Inspect scan state with:
 
 ```sh
-launchctl print "gui/$(id -u)/ca.domaindesign.history.curation"
 npm run curation:scan -- --status
 ```
 
-The durable operational record is `.history/curation/status.json`, containing progress, times, mode, and errors. It is replaced per run instead of accumulating an unbounded log. Findings/checkpoints stay under ignored `.history/curation/`, never `public/`. Old published generations are bounded to the current and previous successful snapshot. A failed scan retains the last good snapshot and identifies incomplete coverage; it never means the library is clean.
-
-Disable/uninstall:
-
-```sh
-launchctl bootout "gui/$(id -u)/ca.domaindesign.history.curation"
-rm "$HOME/Library/LaunchAgents/ca.domaindesign.history.curation.plist"
-```
-
-After moving the project or changing its Node installation, unload the old agent, regenerate the template, and install it again. The scheduler does not source shell/nvm startup files.
+The durable operational record is `.history/curation/status.json`, containing progress, times, mode, and errors. It is replaced per run instead of accumulating an unbounded log. Findings/checkpoints stay under ignored `.history/curation/`, never `public/`. Old published generations are bounded to the current and previous successful snapshot. A failed scan retains the last good snapshot and identifies incomplete coverage; it never means the library is clean. The scheduler logs failures and tries again at the next hourly slot.
 
 ## Recovery and rollback
 
 Run another scan after an interrupted process; valid completed checkpoints are reused. A missing/unreadable album or boundary dataset leaves previous results visible with a warning. Repair the source availability, then scan again. For a stale finding use Recheck; for an incompatible derived format use a full scan. Original XML and media remain authoritative.
 
-Disable the LaunchAgent and unset `HISTORY_LOCAL_ADMIN` to turn off the feature. The derived `.history/curation/` directory can be removed while no scanner is running and rebuilt later. Do not delete the parent `.history/` directory: it can contain unrelated private-media state. Explicitly saved user edits remain ordinary XML edits and are not rolled back by disabling the inbox.
+Stop the scheduler process and unset `HISTORY_LOCAL_ADMIN` to turn off the feature. The derived `.history/curation/` directory can be removed while no scanner is running and rebuilt later. Do not delete the parent `.history/` directory: it can contain unrelated private-media state. Explicitly saved user edits remain ordinary XML edits and are not rolled back by disabling the inbox.
 
 ## Verification
 
 `npm run curation:verify` creates and removes a temporary synthetic library. It checks 10,002 photos across two galleries, staged suggestions, explicit XML persistence, stale-save rejection, bounded result pages, and interrupted-scan recovery. It does not edit your library. Component and API tests run with `npm run test:ci`.
 
-The LaunchAgent template has been linted, but installation and real Mac sleep/wake catch-up have not been exercised. A fixture-backed live scheduler test requires separate authorization; no agent is installed by these verification commands.
+Scheduler tests cover immediate/hourly scans, delayed timer coalescing, non-overlap, failure recovery, stopping, and fixture-backed restart behavior. They simulate elapsed time; they do not require installing a macOS agent or putting the computer to sleep.

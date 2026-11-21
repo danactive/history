@@ -29,7 +29,7 @@ export default function CurationReview({ finding, returnTo, gallery, album, item
       const original = items.find(item => item.$.id === row.source.itemId)
       const staged = stageSuggestion(row, suggestion, items, revision ?? '', original ? getEdited(original) : undefined)
       onAccept(staged)
-      setMessage('Suggestion staged. Generate XML and Save to XML when you are ready.')
+      setMessage('Suggestion staged. Save XML when you are ready.')
     } catch (error) { setMessage(String(error)) }
   }
   return <aside aria-label="Curation review" style={{ border: '1px solid #52677f', padding: '1rem', marginBottom: '1rem' }}>

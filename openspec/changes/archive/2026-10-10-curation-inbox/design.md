@@ -6,7 +6,7 @@ See proposal.md for motivation and release scope. The existing admin index links
 
 Album XML contains `photo_city`, optional `photo_loc`, `photo_desc`, and `search`; there is no neighbourhood field. Visited place parsing uses library context and heuristics, so a parsed place is not necessarily independently verified. The Album Editor supports album deep links, bulk selection, generated XML, and explicit saving, but not an initial exact-item selection or conditional writes. `writeAlbum` already replaces XML via a temporary file and rename.
 
-The Next.js route-handler guide installed in `node_modules/next/dist/docs/01-app/01-getting-started/15-route-handlers.md` was consulted: runtime filesystem reads can stay dynamic, and heavy background work should live outside request handling. `.history/` is already ignored. The local `launchd.plist(5)` manual confirms calendar jobs coalesce missed sleep intervals on wake; interval timers alone can miss those firings.
+The Next.js route-handler guide installed in `node_modules/next/dist/docs/01-app/01-getting-started/15-route-handlers.md` was consulted: runtime filesystem reads can stay dynamic, and heavy background work should live outside request handling. `.history/` is already ignored.
 
 ## Goals / Non-Goals
 
@@ -54,15 +54,17 @@ On failure, retain the last complete snapshot with failure/coverage details. Wit
 
 Alternative: scan on each page request. Rejected because expensive work would block browsing. SQLite can be revisited if measured snapshot query costs justify it; it is not required for this single-owner initial design.
 
-### 4. Schedule only on the owner's awake Mac
+### 4. Standalone Node.js scheduling
 
-Provide a user LaunchAgent template and explicit install/uninstall documentation, with no root daemon, cloud job, wake assertion, or `caffeinate`. Use `StartCalendarInterval` every hour at minute 15 and `ProcessType=Background`. These are adjustable defaults, not a required fixed user schedule. Each invocation runs incremental analysis unless no successful full scan exists in the preceding seven days, in which case it runs full analysis. A delayed invocation performs one catch-up run, not a backlog of missed runs. The agent operates during the logged-in user session and needs neither browser nor Next.js server.
+Run `npm run curation:schedule` as an opt-in foreground Node.js process, independent of the browser and Next.js. Validate the requested minute, source inventory/configuration, and writable state directory before scanning. Run once on startup, then schedule one timeout for the next hourly slot (default minute 15, configurable with `--minute`). Each invocation uses the existing scheduled mode: incremental unless the last successful full scan is at least seven days old or absent.
 
-Use absolute project and Node/TypeScript-runner paths resolved during setup because launchd does not load shell/nvm startup configuration. Validate the runtime, repository, configuration, and write access before installation. Document reinstalling after project/runtime moves. Scheduling is opt-in at implementation setup; neither build nor page load installs it.
+Await each scan before scheduling the next timeout from the current wall-clock time. A delayed timer fires once; missed intervals and long scans do not create a backlog or overlapping scans. No work runs while Node.js is stopped; restart triggers one immediate scan. Sleep can delay callbacks until the OS resumes the process, with no exact wake-time guarantee. No OS job, login agent, wake assertion, or sleep prevention is installed.
+
+Handle SIGINT/SIGTERM by canceling the waiting timer and allowing any active scan to finish before exit. Report run identifiers and errors to the terminal and preserve the existing durable scan status. A failed invocation is retried at the next hourly slot. Builds and page loads never start the scheduler.
 
 Manual Scan now (incremental by default, full available) and Recheck enqueue local requests and invoke the same detached worker with fixed executable/argument construction in a supported local Node host. The POST returns a run identifier promptly. Requests during an active run coalesce into a bounded follow-up request, upgrading to full when needed. Worker startup errors are visible. No heavy scan runs inside a Next request or requires polling to stay alive. The scheduler also consumes pending requests.
 
-Alternative: traditional cron. Calendar-based launchd handles missed sleep times more usefully and provides an appropriate per-user lifecycle.
+Alternative: OS-managed scheduling. Replaced at the owner's request with Node.js only; the trade-off is that periodic scanning requires keeping this process running.
 
 ### 5. Review in the existing editor with explicit acceptance and save
 
@@ -96,4 +98,4 @@ Preserve the existing Critical-tag coverage page, XML schema, media paths, publi
 1. Introduce the scanner and derived store without changing XML; verify a manual full scan with synthetic fixtures and the configured local library.
 2. Add the inbox and editor integration behind local-admin configuration. Empty state guides the user to run the first scan.
 3. Provide scheduler setup as a separate opt-in operation after manual verification. Document schedule customization, sleep behavior, logs, and recovery.
-4. Roll back by unloading the LaunchAgent and disabling local inbox configuration. Derived `.history/curation/` data can be rebuilt; no XML migration or media rollback is needed. Explicitly saved user edits remain normal album edits.
+4. Roll back by stopping the Node.js scheduler process and disabling local inbox configuration. Derived `.history/curation/` data can be rebuilt; no XML migration or media rollback is needed. Explicitly saved user edits remain normal album edits.

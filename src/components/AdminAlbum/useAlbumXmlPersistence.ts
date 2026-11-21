@@ -50,18 +50,20 @@ function useAlbumXmlPersistence({
     setSaveStatus('idle')
     setSaveError('')
     onXmlGenerated()
+    return xml
   }, [applyEditsToItems, onXmlGenerated, xmlAlbum])
 
   const saveXml = useCallback(async () => {
-    if (!xmlOutput) return
+    if (!xmlAlbum) return
 
-    setSaveStatus('saving')
     setSaveError('')
     try {
+      const xml = generateXml()
+      setSaveStatus('saving')
       const response = await fetch(`/api/admin/xml/${encodeURIComponent(gallery)}/${encodeURIComponent(album)}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ xml: xmlOutput, ...(curationReview ? { expectedRevision: curationRevision, curationReview: true } : {}) }),
+        body: JSON.stringify({ xml, ...(curationReview ? { expectedRevision: curationRevision, curationReview: true } : {}) }),
       })
 
       if (!response.ok) {
@@ -82,7 +84,7 @@ function useAlbumXmlPersistence({
       setSaveError(error instanceof Error ? error.message : 'Failed to save XML')
       setSaveStatus('error')
     }
-  }, [album, gallery, xmlOutput, curationReview, curationRevision, onRevisionSaved])
+  }, [album, gallery, xmlAlbum, generateXml, curationReview, curationRevision, onRevisionSaved])
 
   return {
     xmlOutput,

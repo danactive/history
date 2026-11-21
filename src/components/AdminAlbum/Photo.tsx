@@ -51,7 +51,7 @@ export default function AdminAlbumPhoto(
     item: RawXmlItem,
     gallery: Gallery,
     size?: 'default' | 'small',
-    onAddDescription?: (descriptionValue: string) => void,
+    onAddDescription?: (descriptionValue: string, referenceName: string) => void,
   },
 ) {
   const { trigger, data, error, isMutating, reset } = useSWRMutation<
@@ -167,9 +167,9 @@ export default function AdminAlbumPhoto(
                     size="sm"
                     variant="solid"
                     color="primary"
-                    onClick={() => onAddDescription(suggestion.descriptionValue)}
+                    onClick={() => onAddDescription(suggestion.descriptionValue, suggestion.name)}
                   >
-                    Add Desc
+                    Ref
                   </Button>
                 )}
               </Stack>
