@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs'
-import { createMcpHandler, McpServer, ResourceTemplate } from '@modelcontextprotocol/server'
+import { createMcpHandler, McpServer, ResourceTemplate, type ServerExtension } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import mime from 'mime-types'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import sharp from 'sharp'
 import * as z from 'zod/v4'
 import getAlbum from '../src/lib/album'
 import getAlbums from '../src/lib/albums'
@@ -11,13 +12,13 @@ import getGalleries from '../src/lib/galleries'
 import { getDefaultMonthDay, guiOrigin as appOrigin, monthDaySchema } from '../src/lib/monthDay'
 import config from '../src/models/config'
 import {
-  buildAlbumDetailsText,
-  buildDateDetailsText,
+  buildAlbumDetails,
+  buildDateDetails,
   buildGalleriesDetailsText,
   buildGalleryInventoryText,
   buildPeopleInventoryText,
-  buildPersonDetailsText,
   getStorytellingDefaultGallery,
+  resolvePersonResource,
   searchStoryMoments,
 } from '../src/lib/storytelling'
 import { storySearchInputSchema } from '../src/models/storytelling'
@@ -107,12 +108,48 @@ const GALLERY_TEMPLATE = 'history://gallery/{gallery}'
 const PEOPLE_TEMPLATE = 'history://people/{gallery}'
 const FALLBACK_VIDEO_EXTENSIONS = ['avi', 'm2ts', 'mov', 'mp4', 'mts', 'ogv', 'webm']
 const MEDIA_APP_URI = 'ui://history/media-viewer.html'
+// Claude.ai and Claude Desktop cut a tool result at roughly 150,000 characters, so one base64
+// preview must stay near 100 KB of binary. Photos over the budget are downscaled on the fly.
 const MAX_INLINE_PREVIEW_BYTES = 90_000
-const MAX_APP_EMBED_PREVIEW_BYTES = 350_000
+const INLINE_PREVIEW_RENDITIONS = [
+  { width: 800, quality: 75 },
+  { width: 640, quality: 70 },
+  { width: 480, quality: 65 },
+]
+const EXT_APPS_GLOBAL = '__historyExtApps'
 const extAppsRuntimeSource = readFileSync(
   path.join(projectRoot, 'node_modules', '@modelcontextprotocol', 'ext-apps', 'dist', 'src', 'app-with-deps.js'),
   'utf8',
 )
+
+// Hosts give app iframes the MCP Apps default CSP, `script-src 'self' 'unsafe-inline'`, so the
+// runtime cannot be imported from a blob: or data: URL. It is inlined as a module script instead,
+// with its trailing `export{…}` rewritten onto one global the viewer script reads.
+function buildInlineExtAppsRuntime(source: string) {
+  const exportMatch = /export\s*\{([^}]*)\}\s*;?\s*$/.exec(source)
+  if (!exportMatch) {
+    throw new Error('The ext-apps runtime bundle has no trailing export statement to inline')
+  }
+
+  const exportEntries = (exportMatch[1] ?? '').split(',').map((entry) => {
+    const parts = entry.trim().split(/\s+as\s+/)
+    const local = parts[0] ?? ''
+    const exported = parts[1] ?? local
+    return `${exported}:${local}`
+  })
+  const body = source.slice(0, exportMatch.index)
+
+  return `${body}\nglobalThis.${EXT_APPS_GLOBAL}={${exportEntries.join(',')}};`.replace(/<\/script/gi, '<\\/script')
+}
+
+const extAppsInlineRuntime = buildInlineExtAppsRuntime(extAppsRuntimeSource)
+
+const uiExtension: ServerExtension = {
+  id: 'io.modelcontextprotocol/ui',
+  setup(ctx) {
+    ctx.capability({ mimeTypes: [MEDIA_APP_MIME_TYPE] })
+  },
+}
 
 function buildGalleryResourceUri(gallery: string) {
   return `history://gallery/${encodeURIComponent(gallery)}`
@@ -176,7 +213,6 @@ function buildMediaItemPayload(item: Item) {
   const filename = getPrimaryFilename(item.filename)
   const extension = getExt(item.mediaPath)
   const mediaType = isVideoExtension(extension) ? 'video' : 'image'
-  const embeddedPreview = buildEmbeddedPreview(item, MAX_APP_EMBED_PREVIEW_BYTES)
 
   return {
     filename,
@@ -191,7 +227,6 @@ function buildMediaItemPayload(item: Item) {
     thumbUrl: buildAbsoluteAppUrl(item.thumbPath),
     photoUrl: buildAbsoluteAppUrl(item.photoPath),
     mediaUrl: buildAbsoluteAppUrl(item.mediaPath),
-    embeddedPreviewUrl: embeddedPreview?.dataUrl ?? null,
     videoUrls: Array.isArray(item.videoPaths)
       ? item.videoPaths.map(buildAbsoluteAppUrl)
       : item.videoPaths
@@ -229,13 +264,7 @@ function buildMediaNavigationItemPayload(item: Item) {
   }
 }
 
-function escapeInlineScriptSource(source: string) {
-  return JSON.stringify(source).replace(/<\/script/gi, '<\\/script')
-}
-
 function buildMediaAppHtml() {
-  const runtimeSourceLiteral = escapeInlineScriptSource(extAppsRuntimeSource)
-
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -365,17 +394,15 @@ function buildMediaAppHtml() {
   </head>
   <body>
     <div id="app"></div>
+    <script type="module">${extAppsInlineRuntime}</script>
     <script type="module">
-      const runtimeSource = ${runtimeSourceLiteral};
-      const runtimeUrl = URL.createObjectURL(new Blob([runtimeSource], { type: 'text/javascript' }));
       const {
         App,
         PostMessageTransport,
         applyDocumentTheme,
         applyHostStyleVariables,
         applyHostFonts,
-      } = await import(runtimeUrl);
-      URL.revokeObjectURL(runtimeUrl);
+      } = globalThis.${EXT_APPS_GLOBAL};
 
       const root = document.getElementById('app');
       const state = { app: null, payload: null, loading: false, error: null, inlinePreviewUrl: null, mediaResourceUrl: null };
@@ -491,7 +518,7 @@ function buildMediaAppHtml() {
         }
 
         const { item, previous, next, items } = state.payload;
-        const displayImageUrl = item.embeddedPreviewUrl || state.inlinePreviewUrl || item.photoUrl;
+        const displayImageUrl = state.inlinePreviewUrl || item.photoUrl;
         attachKeyboardNavigation(previous, next);
 
         const nav = document.createElement('nav');
@@ -576,7 +603,7 @@ function buildMediaAppHtml() {
 
       function handleToolResult(result) {
         if (result.isError) {
-          updateState({ loading: false, error: (result.content || []).map(block => block.text || '').join('\n') || 'Unable to load media.' });
+          updateState({ loading: false, error: (result.content || []).map(block => block.text || '').join(' ') || 'Unable to load media.' });
           return;
         }
 
@@ -737,38 +764,65 @@ function buildMediaResourceLinkContent(gallery: string, album: string, item: Ite
   }
 }
 
-function buildEmbeddedPreview(item: Item, maxBytes: number) {
-  const previewPaths = [item.photoPath, item.thumbPath].filter(Boolean)
+function readPublicFile(publicPath: string) {
+  try {
+    return readFileSync(path.join(projectRoot, 'public', publicPath.replace(/^\//, '')))
+  } catch {
+    return null
+  }
+}
 
-  for (const previewPath of previewPaths) {
-    const absolutePath = path.join(projectRoot, 'public', previewPath.replace(/^\//, ''))
+function toPreview(buffer: Buffer, mimeType: string) {
+  return { data: buffer.toString('base64'), mimeType }
+}
 
+async function downscalePhoto(buffer: Buffer, maxBytes: number) {
+  for (const { width, quality } of INLINE_PREVIEW_RENDITIONS) {
     try {
-      const buffer = readFileSync(absolutePath)
+      const rendition = await sharp(buffer)
+        .resize({ width, withoutEnlargement: true })
+        .jpeg({ quality })
+        .toBuffer()
 
-      if (buffer.byteLength > maxBytes) {
-        continue
-      }
-
-      const detectedMimeType = mime.lookup(previewPath)
-      const mimeType = typeof detectedMimeType === 'string' ? detectedMimeType : 'image/jpeg'
-      const data = buffer.toString('base64')
-
-      return {
-        data,
-        mimeType,
-        dataUrl: 'data:' + mimeType + ';base64,' + data,
+      if (rendition.byteLength <= maxBytes) {
+        return toPreview(rendition, 'image/jpeg')
       }
     } catch {
-      continue
+      return null
     }
   }
 
   return null
 }
 
-function buildInlinePreviewContent(item: Item): ToolContentBlock | null {
-  const preview = buildEmbeddedPreview(item, MAX_INLINE_PREVIEW_BYTES)
+// The display photo when it fits the budget, else a downscaled rendition of it, else the
+// thumbnail. The thumbnail is a 185x45 strip, so it is the last resort, not the second choice.
+async function buildInlinePreview(item: Item, maxBytes: number) {
+  const photo = item.photoPath ? readPublicFile(item.photoPath) : null
+
+  if (photo) {
+    if (photo.byteLength <= maxBytes) {
+      const detectedMimeType = mime.lookup(item.photoPath)
+      return toPreview(photo, typeof detectedMimeType === 'string' ? detectedMimeType : 'image/jpeg')
+    }
+
+    const downscaled = await downscalePhoto(photo, maxBytes)
+    if (downscaled) {
+      return downscaled
+    }
+  }
+
+  const thumb = item.thumbPath ? readPublicFile(item.thumbPath) : null
+  if (thumb && thumb.byteLength <= maxBytes) {
+    const detectedMimeType = mime.lookup(item.thumbPath)
+    return toPreview(thumb, typeof detectedMimeType === 'string' ? detectedMimeType : 'image/jpeg')
+  }
+
+  return null
+}
+
+async function buildInlinePreviewContent(item: Item): Promise<ToolContentBlock | null> {
+  const preview = await buildInlinePreview(item, MAX_INLINE_PREVIEW_BYTES)
 
   if (!preview) {
     return null
@@ -785,10 +839,15 @@ function buildInlinePreviewContent(item: Item): ToolContentBlock | null {
   }
 }
 
-function buildMediaToolContentBlocks(gallery: string, album: string, item: Item, message: string): ToolContentBlock[] {
+async function buildMediaToolContentBlocks(
+  gallery: string,
+  album: string,
+  item: Item,
+  message: string,
+): Promise<ToolContentBlock[]> {
   const primaryText = stringifyLines([message, '', buildMediaMetadataText(item)])
   const mediaResourceLink = buildMediaResourceLinkContent(gallery, album, item)
-  const inlinePreview = buildInlinePreviewContent(item)
+  const inlinePreview = await buildInlinePreviewContent(item)
 
   return [
     {
@@ -804,6 +863,12 @@ function buildMediaToolContentBlocks(gallery: string, album: string, item: Item,
   ]
 }
 
+// SDK diagnostics go to stderr so the stdio transport's stdout carries only MCP messages.
+const stderrLogger = {
+  debug: (...args: unknown[]) => console.error('[mcp debug]', ...args),
+  warn: (...args: unknown[]) => console.error('[mcp warn]', ...args),
+}
+
 function createStorytellingServer() {
   ensureProjectRoot()
 
@@ -812,6 +877,8 @@ function createStorytellingServer() {
     version: SERVER_VERSION,
   }, {
     instructions: SERVER_INSTRUCTIONS,
+    logger: stderrLogger,
+    extensions: [uiExtension],
   })
   server.registerTool(
     'search_story_moments',
@@ -861,9 +928,13 @@ function createStorytellingServer() {
     withToolErrorHandling(async ({ gallery, album }) => {
       if (!album) {
         const resourceUri = buildGalleryResourceUri(gallery)
+        const message = [
+          `Read the linked History Gallery resource to discover album names in ${gallery},`,
+          'then call get_album_story with the selected album.',
+        ].join(' ')
         return {
-          text: `Read the linked History Gallery resource to discover album names in ${gallery}, then call get_album_story with the selected album.`,
-          structured: { gallery, resourceUri },
+          text: message,
+          structured: { gallery, resourceUri, message },
           resourceLink: {
             uri: resourceUri,
             name: `Album inventory for ${gallery}`,
@@ -875,13 +946,18 @@ function createStorytellingServer() {
       }
 
       const resolvedAlbum = await resolveAlbumName(gallery, album)
+      const { story, href, text } = await buildAlbumDetails(gallery, resolvedAlbum, 8)
 
+      // Some clients (Claude Code, Claude Desktop) give the model structuredContent instead of the
+      // text block when both are present, so the structured payload carries the whole story.
       return {
-        text: await buildAlbumDetailsText(gallery, resolvedAlbum, 8),
+        text,
         structured: {
           gallery,
           album: resolvedAlbum,
           requestedAlbum: album,
+          href,
+          story,
         },
       }
     }),
@@ -940,7 +1016,7 @@ function createStorytellingServer() {
         : null
 
       return {
-        content: buildMediaToolContentBlocks(
+        content: await buildMediaToolContentBlocks(
           gallery,
           resolvedAlbum,
           selectedItem,
@@ -1005,11 +1081,16 @@ function createStorytellingServer() {
     },
     withToolErrorHandling(async ({ gallery, monthDay }) => {
       const resolvedMonthDay = monthDay ?? getDefaultMonthDay()
+      const { story, context, href, text } = await buildDateDetails(gallery, resolvedMonthDay, 8)
+
       return {
-        text: await buildDateDetailsText(gallery, resolvedMonthDay, 8),
+        text,
         structured: {
           gallery,
           monthDay: resolvedMonthDay,
+          href,
+          story,
+          context,
         },
       }
     }),
@@ -1032,9 +1113,13 @@ function createStorytellingServer() {
     withToolErrorHandling(async ({ gallery, person }) => {
       if (!person) {
         const resourceUri = buildPeopleResourceUri(gallery)
+        const message = [
+          `Read the linked People inventory to discover person names in ${gallery},`,
+          'then call get_person_story with the selected person.',
+        ].join(' ')
         return {
-          text: `Read the linked People inventory to discover person names in ${gallery}, then call get_person_story with the selected person.`,
-          structured: { gallery, resourceUri },
+          text: message,
+          structured: { gallery, resourceUri, message },
           resourceLink: {
             uri: resourceUri,
             name: `People in ${gallery}`,
@@ -1045,9 +1130,18 @@ function createStorytellingServer() {
         }
       }
 
+      const resolved = await resolvePersonResource(gallery, person)
+
       return {
-        text: await buildPersonDetailsText(gallery, person),
-        structured: { gallery, person },
+        text: resolved.text,
+        structured: {
+          gallery,
+          person: resolved.person.name,
+          requestedPerson: person,
+          href: resolved.href,
+          profile: resolved.person,
+          albums: resolved.albums,
+        },
       }
     }),
   )
