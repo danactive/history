@@ -430,6 +430,15 @@ describe('storytelling MCP server integration', () => {
       gallery: 'demo',
       album: 'sample',
       requestedAlbum: 'sample',
+      href: 'http://localhost:3030/demo/sample',
+      story: expect.objectContaining({
+        summary: expect.stringContaining('Album Sample'),
+        gallery: 'demo',
+        album: 'sample',
+        itemCount: 6,
+        highlights: expect.arrayContaining([expect.objectContaining({ album: 'sample' })]),
+        galleryKeywords: expect.arrayContaining([expect.objectContaining({ name: 'sample' })]),
+      }),
     })
 
     const onThisDay = await client.callTool('get_on_this_day_story', { gallery: 'demo', monthDay: '01-02' })
@@ -438,6 +447,16 @@ describe('storytelling MCP server integration', () => {
     expect(onThisDay.structuredContent).toEqual({
       gallery: 'demo',
       monthDay: '01-02',
+      href: 'http://localhost:3030/demo/today?day=01-02',
+      story: expect.objectContaining({
+        monthDay: '01-02',
+        totalMatches: expect.any(Number),
+        matches: expect.any(Array),
+      }),
+      context: expect.objectContaining({
+        galleryKeywords: [],
+        persons: expect.any(Array),
+      }),
     })
 
     const media = await client.callTool('get_album_media', {
@@ -485,6 +504,14 @@ describe('storytelling MCP server integration', () => {
     expect(person.structuredContent).toEqual({
       gallery: 'demo',
       person: 'Mister Gingerbread',
+      requestedPerson: 'Mister Gingerbread',
+      href: expect.stringContaining('http://localhost:3030/demo/persons?query='),
+      profile: expect.objectContaining({
+        name: 'Mister Gingerbread',
+        appearances: expect.any(Number),
+        albums: expect.arrayContaining(['sample']),
+      }),
+      albums: expect.arrayContaining([expect.objectContaining({ name: 'sample' })]),
     })
   }, 20000)
 
@@ -504,6 +531,7 @@ describe('storytelling MCP server integration', () => {
     expect(output.structuredContent).toEqual({
       gallery: 'demo',
       resourceUri: 'history://gallery/demo',
+      message: expect.stringContaining('discover album names in demo'),
     })
   }, 20000)
 
@@ -523,6 +551,7 @@ describe('storytelling MCP server integration', () => {
     expect(output.structuredContent).toEqual({
       gallery: 'demo',
       resourceUri: 'history://people/demo',
+      message: expect.stringContaining('discover person names in demo'),
     })
   }, 20000)
 

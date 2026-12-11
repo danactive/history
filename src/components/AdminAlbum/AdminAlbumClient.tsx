@@ -5,7 +5,7 @@ import Input from '@mui/joy/Input'
 import Option from '@mui/joy/Option'
 import Select from '@mui/joy/Select'
 import Stack from '@mui/joy/Stack'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import useSWR from 'swr'
 
 import type { SearchResult } from '../../../app/api/admin/search/route'
@@ -16,23 +16,40 @@ import type { GalleryAlbum, RawXmlAlbum, RawXmlItem } from '../../types/common'
 import Fields from './Fields'
 import Photo from './Photo'
 import Thumbs from './Thumbs'
+import { thumbTrackWidth } from '../ThumbImg'
 import { useEditCountPill } from './useEditCountPill'
+import CurationReview from '../Curation/Review'
+import { exactItem } from '../../lib/curation/review'
 
 export type XmlItemState = RawXmlItem | null
 
-const fetcher = (url: string) => fetch(url).then(r => r.json())
+type AdminAlbumClientProps = {
+  galleries: Gallery[];
+  galleryAlbum: GalleryAlbumsBody;
+  gallery: Gallery;
+  initialAlbum?: GalleryAlbum['name'];
+  review?: { finding: string, returnTo?: string, itemId?: string, filename?: string };
+}
+
+const fetcher = async (url: string) => {
+  const response = await fetch(url, { cache: 'no-store' })
+  if (!response.ok) throw new Error('Unable to load album')
+  const data = await response.json()
+  return { ...data, revision: response.headers.get('X-Album-Revision') ?? undefined }
+}
 
 export default function AdminAlbumClient(
-  { galleries, galleryAlbum, gallery }:
-  { galleries: Gallery[], galleryAlbum: GalleryAlbumsBody, gallery: Gallery },
+  { galleries, galleryAlbum, gallery, initialAlbum, review }: AdminAlbumClientProps,
 ) {
+  const selectedInitialAlbum = galleryAlbum[gallery]?.albums.find(candidate => candidate.name === initialAlbum) ?? null
   const [currentGallery, setCurrentGallery] = useState<Gallery>(gallery)
-  const [album, setAlbum] = useState<GalleryAlbum | null>(null)
+  const [album, setAlbum] = useState<GalleryAlbum | null>(selectedInitialAlbum)
   const [item, setItem] = useState<XmlItemState>(null)
   const [currentIndex, setCurrentIndex] = useState<number>(-1)
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set())
   const [searchQuery, setSearchQuery] = useState<string>('')
   const [isSearching, setIsSearching] = useState(false)
+  const thumbsContainerRef = useRef<HTMLDivElement>(null)
   const {
     EditCountPill,
     handleItemUpdate: handleItemUpdateOriginal,
@@ -41,11 +58,41 @@ export default function AdminAlbumClient(
     clearEdits,
     applyEditsToItems,
   } = useEditCountPill()
-  const { data, error } = useSWR<RawXmlAlbum>(album?.name ? `/api/admin/xml/${currentGallery}/${album?.name}` : null, fetcher)
+  const { data, error } = useSWR<RawXmlAlbum & { revision?: string }>(
+    album?.name ? `/api/admin/xml/${currentGallery}/${album?.name}${review ? '?curation=1' : ''}` : null,
+    fetcher, review ? { revalidateOnFocus: false, revalidateOnReconnect: false } : undefined,
+  )
+  const [revision, setRevision] = useState<string>()
+  const [reviewNotice, setReviewNotice] = useState('')
+  const selectedReviewRef = useRef('')
+  useEffect(() => { setRevision(data?.revision) }, [data])
+
+  useEffect(() => {
+    setCurrentGallery(gallery)
+    setAlbum(selectedInitialAlbum)
+    setItem(null)
+    setCurrentIndex(-1)
+    setSelectedIndices(new Set())
+  }, [gallery, selectedInitialAlbum])
 
   const items = data?.album?.item
     ? (Array.isArray(data.album.item) ? data.album.item : [data.album.item])
     : []
+
+  useEffect(() => {
+    if (!review || !data || currentGallery !== gallery || album?.name !== initialAlbum) return
+    const key = `${review.finding}/${data.revision}`
+    if (selectedReviewRef.current === key) return
+    selectedReviewRef.current = key
+    setSelectedIndices(new Set())
+    if (!review.itemId && !review.filename) return
+    const values = data.album.item ? (Array.isArray(data.album.item) ? data.album.item : [data.album.item]) : []
+    const target = exactItem(values, review.itemId, review.filename)
+    setCurrentIndex(target?.index ?? -1)
+    setItem(target?.item ?? null)
+    setSelectedIndices(new Set(target ? [target.index] : []))
+    setReviewNotice(target ? '' : 'The requested photo is missing or ambiguous. No replacement photo was selected.')
+  }, [review, data, currentGallery, gallery, album?.name, initialAlbum])
 
   const countFields = (item: RawXmlItem | null) => {
     if (!item) return 0
@@ -104,35 +151,48 @@ export default function AdminAlbumClient(
     }
   }
 
-  const handleClassifierDescription = (descriptionValue: string) => {
+  const handleClassifierDescription = (descriptionValue: string, referenceName: string) => {
     const currentItem = getItemWithEdits(item) ?? item
     if (!currentItem) return
     handleItemUpdateWrapper({
       ...currentItem,
       photo_desc: appendPhotoDescription(currentItem.photo_desc, descriptionValue),
+      ref: { name: referenceName, source: 'wikipedia' },
     })
   }
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey) {
+        return
+      }
+
       // Don't trigger if user is typing in an input/textarea
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return
       }
 
+      if (currentIndex < 0 || items.length === 0) {
+        return
+      }
+
+      const columns = Math.max(
+        1,
+        Math.floor((thumbsContainerRef.current?.clientWidth ?? thumbTrackWidth) / thumbTrackWidth),
+      )
       let delta = 0
 
       if (e.key === 'ArrowLeft') {
         delta = -1
       } else if (e.key === 'ArrowUp') {
-        delta = -4
+        delta = -columns
       } else if (e.key === 'ArrowRight') {
         delta = 1
       } else if (e.key === 'ArrowDown') {
-        delta = 4
+        delta = columns
       }
 
-      if (delta !== 0 && items.length > 0) {
+      if (delta !== 0) {
         e.preventDefault()
         const newIndex = Math.max(0, Math.min(items.length - 1, currentIndex + delta))
         if (newIndex !== currentIndex) {
@@ -239,6 +299,7 @@ export default function AdminAlbumClient(
         if (selectedAlbum) {
           setAlbum(selectedAlbum)
           setCurrentIndex(firstResult.index)
+          setSelectedIndices(new Set([firstResult.index]))
         }
       } else {
         alert('No matching files found')
@@ -266,7 +327,15 @@ export default function AdminAlbumClient(
   }, [currentIndex, items])
 
   return (
-    <form>
+    <form style={{ display: 'flex', flexDirection: 'column', height: '100dvh', overflow: 'hidden' }}>
+      {review && <CurationReview finding={review.finding} returnTo={review.returnTo} gallery={currentGallery}
+        album={album?.name ?? ''} items={items} revision={revision} getEdited={getItemWithEdits}
+        onAccept={updated => {
+          handleItemUpdateOriginal(updated)
+          const target = exactItem(items, updated.$.id, Array.isArray(updated.filename) ? updated.filename[0] : updated.filename)
+          if (target) { setCurrentIndex(target.index); setItem(items[target.index]); setSelectedIndices(new Set([target.index])) }
+        }} />}
+      {reviewNotice && <p role="alert">{reviewNotice}</p>}
       <EditCountPill />
       <Stack
         direction="row"
@@ -274,6 +343,7 @@ export default function AdminAlbumClient(
         sx={{
           alignItems: 'center',
           marginBottom: 2,
+          flexShrink: 0,
         }}
       >
         <label htmlFor="search-filename">Search Filename</label>
@@ -323,8 +393,8 @@ export default function AdminAlbumClient(
       </Stack>
       {error && <div>{JSON.stringify(error)}</div>}
       {!error && data ? (
-        <Stack direction="row" spacing={2} sx={{ alignItems: 'flex-start' }}>
-          <Stack sx={{ flex: 1, minWidth: 0 }}>
+        <Stack direction="row" spacing={2} sx={{ alignItems: 'flex-start', flex: 1, minHeight: 0, pb: 2 }}>
+          <Stack ref={thumbsContainerRef} sx={{ flex: 1, minWidth: 0, maxHeight: '100%', overflowY: 'auto' }}>
             <Thumbs
               xmlAlbum={data}
               gallery={currentGallery}
@@ -336,12 +406,10 @@ export default function AdminAlbumClient(
           {item && (
             <Stack
               sx={{
-                position: 'sticky',
-                top: 16,
                 alignSelf: 'flex-start',
                 width: '36rem',
                 flexShrink: 0,
-                maxHeight: 'calc(100dvh - 32px)',
+                maxHeight: '100%',
                 overflowY: 'auto',
                 overflowX: 'hidden',
                 overscrollBehavior: 'contain',
@@ -349,11 +417,16 @@ export default function AdminAlbumClient(
               }}
             >
               <Fields
+                gallery={currentGallery}
+                album={album?.name ?? ''}
                 xmlAlbum={data}
                 item={getItemWithEdits(item)}
                 onItemUpdate={handleItemUpdateWrapper}
                 onXmlGenerated={handleXmlGenerated}
                 applyEditsToItems={applyEditsToItems}
+                curationReview={Boolean(review)}
+                curationRevision={revision}
+                onRevisionSaved={setRevision}
               >
                 <Photo
                   item={getItemWithEdits(item) ?? item}
