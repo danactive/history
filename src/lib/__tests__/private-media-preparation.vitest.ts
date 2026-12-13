@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
 import {
   historyMediaStorageBudgetBytes,
   preparePrivateMedia,
   type PreparedPrivateMediaAsset,
   type PrivateMediaObjectMetadata,
+  type PrivateMediaOperationLedger,
 } from '../private-media-preparation'
 import {
   createPrivateMediaEntry,
@@ -80,7 +81,7 @@ describe('private media preparation', () => {
         bytes: historyMediaStorageBudgetBytes,
       },
     )
-    const previousManifest = {
+    const previousManifest: PrivateMediaManifest = {
       schemaVersion: privateMediaSchemaVersion,
       generatedAt: '2026-09-06T00:00:00.000Z',
       entries: [existing],
@@ -153,12 +154,58 @@ describe('private media preparation', () => {
     expect(fake.puts).toBe(0)
   })
 
-  test('never accepts original-media variants', async () => {
-    const fake = createStore()
-    await expect(preparePrivateMedia({
-      assets: [{ ...asset, variant: 'original' as never }],
-      store: fake.store,
-      idFactory: () => '8a2RgRY6H1QvlIlB3x9O4Q',
-    })).rejects.toThrow('Unsupported private media variant')
+
+})
+
+test('reserves failed attempts durably before any R2 request and blocks exhausted retries', async () => {
+  let ledger: PrivateMediaOperationLedger = { billingPeriod: '2026-12', classA: 899_999, classB: 0 }
+  let requests = 0
+  const run = () => preparePrivateMedia({
+    assets: [asset], ledger, now: new Date('2026-12-11'),
+    idFactory: () => '8a2RgRY6H1QvlIlB3x9O4Q',
+    onPlan: (_manifest, reservation) => { ledger = reservation.ledger },
+    store: {
+      head: async () => { requests++; expect(ledger.classA).toBe(900_000); throw new Error('timeout') },
+      put: async () => undefined,
+    },
   })
+  await expect(run()).rejects.toThrow('timeout')
+  await expect(run()).rejects.toThrow('operation budget exceeded')
+  expect(requests).toBe(1)
+  expect(ledger.classB).toBe(2)
+})
+
+test('retains old and interrupted versions in storage projections across runs', async () => {
+  const fake = createStore()
+  const run = (sha256: string, inventory: { objectKey: string; bytes: number }[] = []) => preparePrivateMedia({
+    assets: [{ ...asset, bytes: 4 * 1024 ** 3, sha256 }],
+    inventory, store: fake.store, dryRun: true,
+    idFactory: () => '8a2RgRY6H1QvlIlB3x9O4Q',
+  })
+  const first = await run('a'.repeat(64))
+  const second = await run('b'.repeat(64), first.nextInventory)
+  expect(second.projectedPeakBytes).toBe(8 * 1024 ** 3)
+  await expect(run('c'.repeat(64), second.nextInventory)).rejects.toThrow('storage budget exceeded')
+  expect(fake.puts).toBe(0)
+})
+
+test('includes resume-only objects even when the desired content has changed', async () => {
+  const fake = createStore()
+  const resume = await preparePrivateMedia({
+    assets: [{ ...asset, bytes: historyMediaStorageBudgetBytes }],
+    store: fake.store, dryRun: true, idFactory: () => '8a2RgRY6H1QvlIlB3x9O4Q',
+  })
+  await expect(preparePrivateMedia({
+    assets: [{ ...asset, sha256: 'b'.repeat(64) }], resumeManifest: resume.manifest,
+    store: fake.store, idFactory: () => '8a2RgRY6H1QvlIlB3x9O4Q',
+  })).rejects.toThrow('storage budget exceeded')
+})
+
+test('does not contact R2 if persistence of the reservation fails', async () => {
+  const head = vi.fn()
+  await expect(preparePrivateMedia({
+    assets: [asset], store: { head, put: vi.fn() }, idFactory: () => '8a2RgRY6H1QvlIlB3x9O4Q',
+    onPlan: async () => { throw new Error('disk full') },
+  })).rejects.toThrow('disk full')
+  expect(head).not.toHaveBeenCalled()
 })

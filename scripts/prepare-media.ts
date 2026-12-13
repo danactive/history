@@ -5,19 +5,22 @@ import path from 'node:path'
 import { loadEnvFile } from 'node:process'
 import { pathToFileURL } from 'node:url'
 import xml2js from 'xml2js'
+import { z } from 'zod'
 
 import getGalleries from '../src/lib/galleries'
 import { rasterPath } from '../src/lib/paths'
 import {
   parsePrivateMediaManifest,
-  type PrivateMediaManifest,
+  privateMediaVariants,
 } from '../src/lib/private-media'
 import {
   preparePrivateMedia,
+  privateMediaInventorySchema,
+  privateMediaOperationLedgerSchema,
+  reservePrivateMediaOperations,
   type PreparedPrivateMediaAsset,
   type PrivateMediaObjectMetadata,
   type PrivateMediaObjectStore,
-  type PrivateMediaOperationLedger,
 } from '../src/lib/private-media-preparation'
 import { readAlbum, readGallery } from '../src/lib/xml'
 import type { XmlGalleryAlbum, XmlItem } from '../src/types/common'
@@ -48,10 +51,10 @@ function sha256(content: Uint8Array | string) {
 
 function describeError(error: unknown): string {
   if (!(error instanceof Error)) return String(error)
-  const code = typeof (error as NodeJS.ErrnoException).code === 'string'
-    ? ` [${(error as NodeJS.ErrnoException).code}]`
+  const code = 'code' in error && typeof error.code === 'string'
+    ? ` [${error.code}]`
     : ''
-  const cause = (error as Error & { cause?: unknown }).cause
+  const cause = error.cause
   return `${error.message}${code}${cause === undefined ? '' : `; cause: ${describeError(cause)}`}`
 }
 
@@ -79,7 +82,7 @@ function encodeObjectKey(key: string) {
 function canonicalQuery(query?: URLSearchParams) {
   if (!query) return ''
   return [...query.entries()]
-    .map(([name, value]) => [encodeURIComponent(name), encodeURIComponent(value)] as const)
+    .map(([name, value]): [string, string] => [encodeURIComponent(name), encodeURIComponent(value)])
     .sort(([leftName, leftValue], [rightName, rightValue]) => (
       leftName === rightName ? leftValue.localeCompare(rightValue) : leftName.localeCompare(rightName)
     ))
@@ -251,23 +254,28 @@ export class R2ObjectStore implements PrivateMediaObjectStore {
     await this.request({ method: 'PUT', key, content, contentSha256 })
   }
 
-  async listMediaObjects(onPage?: (page: number, objectCount: number) => void): Promise<R2MediaObject[]> {
+  async listMediaObjects(
+    onPage?: (page: number, objectCount: number) => void,
+    beforePage?: () => Promise<void>,
+  ): Promise<R2MediaObject[]> {
     const objects: R2MediaObject[] = []
     let continuationToken: string | undefined
     let page = 0
     do {
       const query = new URLSearchParams({ 'list-type': '2', prefix: 'media/' })
       if (continuationToken) query.set('continuation-token', continuationToken)
+      await beforePage?.()
       const response = await this.request({ method: 'GET', query })
       const parsed = await new xml2js.Parser({ explicitArray: false }).parseStringPromise(await response.text())
-      const result = parsed.ListBucketResult as {
-        Contents?: { Key?: string; Size?: string } | Array<{ Key?: string; Size?: string }>;
-        IsTruncated?: string;
-        NextContinuationToken?: string;
-      } | undefined
-      if (!result) throw new Error('R2 object listing returned an invalid XML response')
+      const contentSchema = z.object({ Key: z.string(), Size: z.string() })
+      const result = z.object({
+        ListBucketResult: z.object({
+          Contents: z.union([contentSchema, z.array(contentSchema)]).optional(),
+          IsTruncated: z.enum(['true', 'false']),
+          NextContinuationToken: z.string().optional(),
+        }),
+      }).parse(parsed).ListBucketResult
       for (const content of asArray(result.Contents)) {
-        if (typeof content.Key !== 'string') continue
         const object = mediaObjectFromKey(content.Key, content.Size)
         if (!object) throw new Error(`R2 object listing returned an invalid private media key: ${content.Key}`)
         objects.push(object)
@@ -318,8 +326,7 @@ export async function collectDisplayDerivatives(
     for (const album of asAlbums(galleryXml.gallery.album)) {
       const albumXml = await readAlbum(gallery, album.albumName)
       for (const item of asItems(albumXml.album.item)) {
-        if (item.type === 'video') continue
-        for (const variant of ['photo', 'thumb'] as const) {
+        for (const variant of privateMediaVariants) {
           const publicPath = rasterPath(item.filename, gallery, variant)
           const sourcePath = path.join('public', publicPath)
           const metadata = await stat(sourcePath)
@@ -349,11 +356,11 @@ export async function collectDisplayDerivatives(
   return [...assets.values()]
 }
 
-async function readJsonIfExists<T>(destination: string): Promise<T | null> {
+async function readJsonIfExists(destination: string): Promise<unknown> {
   try {
-    return JSON.parse(await readFile(destination, 'utf8')) as T
+    return JSON.parse(await readFile(destination, 'utf8'))
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null
     throw error
   }
 }
@@ -374,21 +381,21 @@ function requiredR2Config(env: NodeJS.ProcessEnv): R2StorageConfig {
   if (env.HISTORY_R2_STORAGE_CLASS !== 'Standard') {
     throw new Error('HISTORY_R2_STORAGE_CLASS must be Standard; Infrequent Access is outside the free tier')
   }
-  const required = ['HISTORY_R2_ACCOUNT_ID', 'HISTORY_R2_ACCESS_KEY_ID', 'HISTORY_R2_SECRET_ACCESS_KEY', 'HISTORY_R2_BUCKET'] as const
-  const missing = required.filter(key => env[key] === undefined || env[key] === '')
-  if (missing.length > 0) throw new Error(`Missing R2 configuration: ${missing.join(', ')}`)
+  const requiredValue = (name: string) => {
+    const value = env[name]
+    if (!value) throw new Error(`Missing R2 configuration: ${name}`)
+    return value
+  }
   return {
-    accountId: env.HISTORY_R2_ACCOUNT_ID as string,
-    accessKeyId: env.HISTORY_R2_ACCESS_KEY_ID as string,
-    secretAccessKey: env.HISTORY_R2_SECRET_ACCESS_KEY as string,
-    bucket: env.HISTORY_R2_BUCKET as string,
+    accountId: requiredValue('HISTORY_R2_ACCOUNT_ID'),
+    accessKeyId: requiredValue('HISTORY_R2_ACCESS_KEY_ID'),
+    secretAccessKey: requiredValue('HISTORY_R2_SECRET_ACCESS_KEY'),
+    bucket: requiredValue('HISTORY_R2_BUCKET'),
     endpoint: env.HISTORY_R2_ENDPOINT,
   }
 }
 
-export async function main(args = process.argv.slice(2), env = process.env) {
-  const loadedEnvironment = loadPrepareMediaEnvironment(env)
-  if (loadedEnvironment) console.log('Loaded private-media configuration defaults from .env.')
+async function runPreparation(args: string[], env: NodeJS.ProcessEnv) {
   const dryRun = args.includes('--dry-run')
   const audit = args.includes('--audit')
   if (args.some(arg => arg !== '--dry-run' && arg !== '--audit') || (dryRun && audit)) {
@@ -397,6 +404,13 @@ export async function main(args = process.argv.slice(2), env = process.env) {
   const manifestPath = env.HISTORY_MEDIA_MANIFEST_PATH ?? defaultManifestPath
   const ledgerPath = env.HISTORY_MEDIA_OPERATION_LEDGER_PATH ?? defaultLedgerPath
   const resumeManifestPath = env.HISTORY_MEDIA_RESUME_MANIFEST_PATH ?? defaultResumeManifestPath
+  const inventoryPath = env.HISTORY_MEDIA_INVENTORY_PATH ?? `${ledgerPath}.inventory.json`
+  const ledgerValue = await readJsonIfExists(ledgerPath)
+  let ledger = ledgerValue === null ? null : privateMediaOperationLedgerSchema.parse(ledgerValue)
+  const reserveListing = async () => {
+    ledger = reservePrivateMediaOperations(ledger, { classA: 1, classB: 0 })
+    await writeJsonAtomically(ledgerPath, ledger)
+  }
   const r2Config = dryRun ? null : requiredR2Config(env)
   const r2Store = r2Config ? new R2ObjectStore(r2Config) : null
   const store = r2Store ?? {
@@ -413,10 +427,10 @@ export async function main(args = process.argv.slice(2), env = process.env) {
   }
   if (audit) {
     if (!r2Store) throw new Error('R2 configuration is required for --audit')
-    console.log('Auditing private R2 media objects; this performs no writes...')
+    console.log('Auditing private R2 media objects; recording LIST usage locally without changing R2...')
     const objects = await r2Store.listMediaObjects((page, objectCount) => {
       console.log(`Listed R2 page ${page}: ${objectCount} private media objects found so far...`)
-    })
+    }, reserveListing)
     console.log(JSON.stringify({ audit: true, ...findDuplicateR2MediaObjects(objects) }, null, 2))
     return
   }
@@ -435,17 +449,31 @@ export async function main(args = process.argv.slice(2), env = process.env) {
     }
   })
   console.log(`Reading manifest ${manifestPath}, operation ledger ${ledgerPath}, and resume journal...`)
-  const previous = await readJsonIfExists<PrivateMediaManifest>(manifestPath)
-  const ledger = await readJsonIfExists<PrivateMediaOperationLedger>(ledgerPath)
-  const resume = await readJsonIfExists<PrivateMediaManifest>(resumeManifestPath)
+  const previous = await readJsonIfExists(manifestPath)
+  const resume = await readJsonIfExists(resumeManifestPath)
   if (resume) console.log(`Resuming stable media IDs from ${resumeManifestPath}.`)
 
+  const inventoryValue = await readJsonIfExists(inventoryPath)
+  let inventory = privateMediaInventorySchema.parse(inventoryValue ?? [])
+  // Bootstrap older installations from the bucket, including versions no
+  // longer present in either manifest. Reserve each LIST before sending it.
+  if (inventoryValue === null) {
+    if (!r2Store && (previous || resume)) {
+      throw new Error('Run preparation online once to inventory retained R2 objects before a dry run')
+    }
+    if (r2Store) {
+      inventory = (await r2Store.listMediaObjects(undefined, reserveListing))
+        .map(({ key, bytes }) => ({ objectKey: key, bytes }))
+      await writeJsonAtomically(inventoryPath, inventory)
+    }
+  }
   console.log('Validating the manifest and free-tier budget...')
   const result = await preparePrivateMedia({
     assets,
     previousManifest: previous ? parsePrivateMediaManifest(previous) : null,
     resumeManifest: resume ? parsePrivateMediaManifest(resume) : null,
     ledger,
+    inventory,
     store,
     idFactory: () => randomUUID().replace(/-/g, ''),
     dryRun,
@@ -461,8 +489,10 @@ export async function main(args = process.argv.slice(2), env = process.env) {
         console.log(`Already uploaded ${progress.current}/${progress.total}: ${asset}`)
       }
     },
-    onPlan: async manifest => {
+    onPlan: async (manifest, reservation) => {
       console.log(`Saving retry-safe media plan to ${resumeManifestPath} before R2 requests...`)
+      await writeJsonAtomically(ledgerPath, reservation.ledger)
+      await writeJsonAtomically(inventoryPath, reservation.inventory)
       await writeJsonAtomically(resumeManifestPath, manifest)
     },
   })
@@ -483,6 +513,22 @@ export async function main(args = process.argv.slice(2), env = process.env) {
     projectedOperations: result.projectedOperations,
     remainingStorageBytes: (8 * 1024 * 1024 * 1024) - result.projectedPeakBytes,
   }, null, 2))
+}
+
+export async function main(args = process.argv.slice(2), env = process.env) {
+  if (loadPrepareMediaEnvironment(env)) console.log('Loaded private-media configuration defaults from .env.')
+  if (args.includes('--dry-run')) return runPreparation(args, env)
+  const ledgerPath = env.HISTORY_MEDIA_OPERATION_LEDGER_PATH ?? defaultLedgerPath
+  const lockPath = `${ledgerPath}.lock`
+  await mkdir(path.dirname(lockPath), { recursive: true })
+  // A leftover lock after process termination requires operator inspection;
+  // never allow concurrent runs to overwrite each other's reservations.
+  await mkdir(lockPath)
+  try {
+    return await runPreparation(args, env)
+  } finally {
+    await rm(lockPath, { recursive: true, force: true })
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

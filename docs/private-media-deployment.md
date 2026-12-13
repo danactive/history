@@ -7,7 +7,8 @@ use R2.
 
 The deployed experience instead serves only XML-listed display photos and
 thumbnails through the private `/media/<opaque-id>?v=<version>` Worker route.
-Originals and videos are never included in the R2 manifest.
+Video items include their JPEG poster photos and thumbnails. Original files
+and video bytes are never uploaded.
 
 ## Required Cloudflare setup
 
@@ -93,24 +94,35 @@ Do not use the public `r2.dev` endpoint.
 
 Use `npm run prepare-media -- --dry-run` to scan local XML-listed display
 derivatives and report the projected storage and operation budget without
-requiring credentials or mutating R2.
+requiring credentials or mutating R2. Existing deployments without a retained
+object inventory must first run online preparation to inventory the bucket.
 
 Use `npm run prepare-media -- --audit` to perform a read-only listing of the
 private `media/` objects in R2. It reports content hashes stored under more
 than one opaque ID, which identifies retry-created duplicate candidates. An
 identical local derivative intentionally used by multiple gallery items will
 also appear as a candidate; the audit never deletes an object or changes the
-manifest.
+manifest. It records LIST operations in the local ledger.
 
 Preparation writes the deployment manifest to
 `src/generated/private-media-manifest.json` and its private operation ledger to
-`.history/private-media-operation-ledger.json`. Before making the first R2
-request, it also writes a private retry journal at
-`.history/private-media-resume-manifest.json`. The `.history` artifacts are
-gitignored.
+`.history/private-media-operation-ledger.json`. It reserves operation usage and
+retained object sizes before uploads, then reconciles actual operation usage
+only after success. Failed runs keep their reservations. The inventory at
+`.history/private-media-operation-ledger.json.inventory.json` includes stale
+and interrupted-upload versions; `HISTORY_MEDIA_INVENTORY_PATH` overrides its
+location. The first online run inventories existing R2 objects, charging each
+LIST request before sending it. Keep the inventory and ledger across runs and
+use one preparation host for the dedicated bucket.
+
+The retry journal lives at `.history/private-media-resume-manifest.json`.
+The `.history` artifacts are gitignored. A ledger-adjacent `.lock` directory
+prevents overlapping runs. If a terminated process leaves the lock behind,
+confirm no preparation process is running before removing only that empty
+lock directory. Retain the ledger, inventory, and retry journal.
 
 If preparation is interrupted, leave the retry journal in place and run the
-same command again. History will reuse the same opaque IDs and R2 object keys,
+same command again after checking for a leftover lock. History will reuse the same opaque IDs and R2 object keys,
 verify any objects that already uploaded, and continue without publishing a
 partial deployment manifest. It removes the journal only after the verified
 manifest and operation ledger are written. `--dry-run` does not create or alter
@@ -125,7 +137,7 @@ sources are never deleted.
 - R2 Standard is limited by History to an 8 GiB remote-media allocation,
   leaving headroom inside Cloudflare's 10 GB-month included Standard allowance.
 - Preparation stops before an upload if current plus replacement versions would
-  exceed 8 GiB, 900,000 Class A operations, or 900,000 Class B operations in
+  exceed 8 GiB (including all retained stale and reserved versions), 900,000 Class A operations, or 900,000 Class B operations in
   its billing-period ledger. It retains the previous manifest on failure.
 - The Workers Free route is capped by Cloudflare at 100,000 requests per day;
   fail-closed mode prevents a request-limit overrun from falling through to an
@@ -146,7 +158,8 @@ HISTORY_MEDIA_MODE=private
 Without that setting, including local development and a normal local build,
 History keeps its existing direct local media paths and does not need R2
 credentials. In private mode a missing manifest entry fails rather than
-silently emitting a public `/galleries/...` path.
+silently emitting a public `/galleries/...` path. `HISTORY_MEDIA_PATH_PREFIX`,
+if set, must be `/media` (a trailing slash is accepted).
 
 To roll back, remove `HISTORY_MEDIA_MODE=private` and deploy the previous
 application build while retaining the private bucket for investigation. This

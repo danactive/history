@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { revalidateTag } from 'next/cache'
+import { getGalleryItemsCacheTag } from '../../../../../../src/lib/get-all-items'
 import { isZodError, simplifyZodMessages } from '../../../../../../src/lib/errors'
 import { InvalidAlbumXmlError, rawParseOptions, readAlbum, writeAlbum } from '../../../../../../src/lib/xml'
 import { xmlSaveRequestSchema } from '../../../../../../src/models/xml'
@@ -39,11 +41,17 @@ export async function PUT(
   const { gallery, album } = await params
 
   try {
+    requireLocalRequest(request)
+  } catch {
+    return NextResponse.json({ error: 'Local admin request required' }, { status: 403 })
+  }
+
+  try {
     const { xml, expectedRevision, curationReview } = xmlSaveRequestSchema.parse(await request.json())
 
-    if (curationReview) requireLocalRequest(request)
     if (expectedRevision) await writeAlbum(gallery, album, xml, expectedRevision)
     else await writeAlbum(gallery, album, xml)
+    revalidateTag(getGalleryItemsCacheTag(gallery), { expire: 0 })
     let verificationError: string | undefined
     if (curationReview) {
       try {

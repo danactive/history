@@ -24,10 +24,10 @@ function localDisplayPath(filename: XmlItem['filename'], gallery: Gallery, varia
 
 function mediaPathPrefix(env: MediaEnvironment): string {
   const configured = env.HISTORY_MEDIA_PATH_PREFIX ?? '/media'
-  if (!configured.startsWith('/') || configured.startsWith('//') || configured.includes('?') || configured.includes('#')) {
-    throw new Error('HISTORY_MEDIA_PATH_PREFIX must be a same-origin path prefix')
+  if (configured !== '/media' && configured !== '/media/') {
+    throw new Error('HISTORY_MEDIA_PATH_PREFIX must be /media')
   }
-  return configured.replace(/\/$/, '')
+  return '/media'
 }
 
 export function privateMediaUrl(entry: { id: string; version: string }, env: MediaEnvironment = process.env): string {

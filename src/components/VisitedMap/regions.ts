@@ -33,7 +33,7 @@ export function resolveMapCountry(country: string): MapCountry | null {
   if (name === 'italia') return 'Italy'
   if (name === 'republica dominicana') return 'Dominican Republic'
   if (name === 'espana') return 'Spain'
-  return (Object.keys(mapCountries) as MapCountry[]).find(key => normalize(key) === name) ?? null
+  return Object.keys(mapCountries).filter(isMapCountry).find(key => normalize(key) === name) ?? null
 }
 
 export function coverageSummary(country: MapCountry, count: number) {

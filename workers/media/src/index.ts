@@ -67,5 +67,7 @@ export async function handleMediaRequest(
 }
 
 export default {
-  fetch: handleMediaRequest,
+  fetch(request: Request, env: MediaWorkerEnvironment) {
+    return handleMediaRequest(request, env)
+  },
 }

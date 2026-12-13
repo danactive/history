@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { z } from 'zod'
 import type { Gallery } from '../types/common'
 import {
   createPrivateMediaEntry,
@@ -14,11 +15,18 @@ import {
 export const historyMediaStorageBudgetBytes = 8 * 1024 * 1024 * 1024
 export const historyMediaPreparationOperationBudget = 900_000
 
-export type PrivateMediaOperationLedger = {
-  billingPeriod: string;
-  classA: number;
-  classB: number;
-}
+export const privateMediaOperationLedgerSchema = z.object({
+  billingPeriod: z.string(),
+  classA: z.number().int().nonnegative(),
+  classB: z.number().int().nonnegative(),
+})
+export type PrivateMediaOperationLedger = z.infer<typeof privateMediaOperationLedgerSchema>
+
+export const privateMediaInventorySchema = z.array(z.object({
+  objectKey: z.string().min(1),
+  bytes: z.number().int().nonnegative(),
+}))
+export type PrivateMediaInventory = z.infer<typeof privateMediaInventorySchema>
 
 export type PreparedPrivateMediaAsset = {
   gallery: Gallery;
@@ -41,6 +49,7 @@ export type PrivateMediaObjectStore = {
 
 export type PrivateMediaPreparationResult = {
   manifest: PrivateMediaManifest;
+  nextInventory: PrivateMediaInventory;
   nextLedger: PrivateMediaOperationLedger;
   projectedPeakBytes: number;
   projectedOperations: Pick<PrivateMediaOperationLedger, 'classA' | 'classB'>;
@@ -105,14 +114,26 @@ function toDesiredEntries(
   ))
 }
 
-function projectedPeakBytes(previousManifest: PrivateMediaManifest, desiredEntries: Array<{ entry: PrivateMediaEntry }>) {
-  const previousByIdentity = new Map(previousManifest.entries.map(entry => [privateMediaIdentityKey(entry), entry]))
-  const currentBytes = previousManifest.entries.reduce((total, entry) => total + entry.bytes, 0)
-  const additionalVersionBytes = desiredEntries.reduce((total, { entry }) => {
-    const previous = previousByIdentity.get(privateMediaIdentityKey(entry))
-    return total + ((previous?.version === entry.version) ? 0 : entry.bytes)
-  }, 0)
-  return currentBytes + additionalVersionBytes
+function retainedInventory(...groups: PrivateMediaInventory[]): PrivateMediaInventory {
+  const objects = new Map<string, number>()
+  for (const group of groups) for (const entry of group) {
+    objects.set(entry.objectKey, Math.max(objects.get(entry.objectKey) ?? 0, entry.bytes))
+  }
+  return [...objects].map(([objectKey, bytes]) => ({ objectKey, bytes }))
+}
+
+export function reservePrivateMediaOperations(
+  ledger: PrivateMediaOperationLedger | null | undefined,
+  projected: Pick<PrivateMediaOperationLedger, 'classA' | 'classB'>,
+  now = new Date(),
+): PrivateMediaOperationLedger {
+  const current = currentLedger(ledger, now)
+  assertBudget(current, projected, 0)
+  return {
+    billingPeriod: current.billingPeriod,
+    classA: current.classA + projected.classA,
+    classB: current.classB + projected.classB,
+  }
 }
 
 function assertBudget(
@@ -155,20 +176,30 @@ export async function preparePrivateMedia(input: {
   previousManifest?: PrivateMediaManifest | null;
   resumeManifest?: PrivateMediaManifest | null;
   ledger?: PrivateMediaOperationLedger | null;
+  inventory?: PrivateMediaInventory;
   store: PrivateMediaObjectStore;
   idFactory: () => string;
   now?: Date;
   dryRun?: boolean;
   onProgress?: (progress: PrivateMediaPreparationProgress) => void;
   /** Persists a resume-only manifest before the first R2 request. */
-  onPlan?: (manifest: PrivateMediaManifest) => void | Promise<void>;
+  onPlan?: (manifest: PrivateMediaManifest, reservation: {
+    ledger: PrivateMediaOperationLedger;
+    inventory: PrivateMediaInventory;
+  }) => void | Promise<void>;
 }): Promise<PrivateMediaPreparationResult> {
   const now = input.now ?? new Date()
   const previousManifest = input.previousManifest ? parsePrivateMediaManifest(input.previousManifest) : emptyPrivateMediaManifest
   const resumeManifest = input.resumeManifest ? parsePrivateMediaManifest(input.resumeManifest) : emptyPrivateMediaManifest
   const ledger = currentLedger(input.ledger, now)
   const desired = toDesiredEntries(input.assets, previousManifest, resumeManifest, input.idFactory)
-  const projectedPeak = projectedPeakBytes(previousManifest, desired)
+  const nextInventory = retainedInventory(
+    privateMediaInventorySchema.parse(input.inventory ?? []),
+    previousManifest.entries,
+    resumeManifest.entries,
+    desired.map(({ entry }) => entry),
+  )
+  const projectedPeak = nextInventory.reduce((total, entry) => total + entry.bytes, 0)
 
   // Each object may need a HEAD, PUT, and verification HEAD. Reserve the
   // worst case before making the first remote mutation.
@@ -179,8 +210,9 @@ export async function preparePrivateMedia(input: {
   assertBudget(ledger, projectedOperations, projectedPeak)
 
   const entries = desired.map(({ entry }) => entry)
-  const staleObjectKeys = previousManifest.entries
-    .filter(previous => !entries.some(entry => entry.objectKey === previous.objectKey))
+  const desiredKeys = new Set(entries.map(entry => entry.objectKey))
+  const staleObjectKeys = nextInventory
+    .filter(previous => !desiredKeys.has(previous.objectKey))
     .map(entry => entry.objectKey)
   const changed = manifestChanged(previousManifest, entries)
   const manifest: PrivateMediaManifest = {
@@ -191,16 +223,14 @@ export async function preparePrivateMedia(input: {
 
   // The caller persists this outside the active deployment manifest. Retaining
   // it after an interruption makes a retry check the same opaque object keys.
-  if (!input.dryRun) await input.onPlan?.(manifest)
+  const reservedLedger = reservePrivateMediaOperations(ledger, projectedOperations, now)
+  if (!input.dryRun) await input.onPlan?.(manifest, { ledger: reservedLedger, inventory: nextInventory })
 
   if (input.dryRun) {
     return {
       manifest,
-      nextLedger: {
-        billingPeriod: ledger.billingPeriod,
-        classA: ledger.classA + projectedOperations.classA,
-        classB: ledger.classB + projectedOperations.classB,
-      },
+      nextInventory,
+      nextLedger: reservedLedger,
       projectedPeakBytes: projectedPeak,
       projectedOperations,
       uploadedObjectKeys: [],
@@ -244,6 +274,7 @@ export async function preparePrivateMedia(input: {
 
   return {
     manifest,
+    nextInventory,
     nextLedger: {
       billingPeriod: ledger.billingPeriod,
       classA: ledger.classA + classA,

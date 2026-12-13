@@ -31,7 +31,22 @@ export function parseKeywordQuery(rawKeyword: string): ParsedKeywordQuery {
   const keyword = rawKeyword.trim()
   if (!keyword) return { mode: null, tokens: [], isAdvanced: false }
 
-  const operators = keyword.replace(/"(?:\\.|[^"\\])*"/g, value => ' '.repeat(value.length))
+  // Scan once: retrying a quoted-string regex at every escaped quote can
+  // take quadratic time on an unterminated, user-controlled search term.
+  const characters = keyword.split('')
+  let quoteStart = -1
+  for (let index = 0; index < keyword.length; index++) {
+    const character = keyword[index]
+    if (quoteStart === -1) {
+      if (character === '"') quoteStart = index
+    } else if (character === '\\') {
+      index++
+    } else if (character === '"') {
+      characters.fill(' ', quoteStart, index + 1)
+      quoteStart = -1
+    }
+  }
+  const operators = characters.join('')
   const hasAnd = operators.includes('&&')
   const hasOr = operators.includes('||')
   const hasGrouping = operators.includes('(') || operators.includes(')')

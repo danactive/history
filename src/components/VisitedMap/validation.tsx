@@ -1,13 +1,15 @@
 import type { CountryVisit } from '../../lib/visited-core'
-import { mapCountries, type MapCountry } from './regions'
+import { mapCountries, resolveMapCountry } from './regions'
 import type { BoundaryState } from './use-boundaries'
 import { validateVisits } from './validation-core'
 import styles from './styles.module.css'
 
 export default function ValidationWarnings({ countries, loaded }: { countries: CountryVisit[], loaded: BoundaryState }) {
   const warnings = validateVisits(countries, loaded)
-  const pending = (Object.keys(mapCountries) as MapCountry[]).filter(country => !loaded[country])
-  const failed = (Object.keys(mapCountries) as MapCountry[]).filter(country => loaded[country]?.error)
+  const supported = [...new Set(countries.map(({ country }) => resolveMapCountry(country)))]
+    .filter(country => country !== null)
+  const pending = supported.filter(country => !loaded[country])
+  const failed = supported.filter(country => loaded[country]?.error)
   return (
     <section className={styles.validation} aria-labelledby="visit-validation-title">
       <h2 id="visit-validation-title">Location validation</h2>

@@ -48,3 +48,14 @@ describe('search filtering', () => {
     expect(filterByVisitedPlace(items, { country: 'Portugal', region: 'Lisbon' })).toEqual([items[0]])
   })
 })
+
+test('ignores operators inside closed quotes, including escaped quotes', () => {
+  const quoted = '"lake \\" && (forest)"'
+  expect(parseKeywordQuery(`${quoted} || beach`)).toEqual({
+    mode: 'OR', tokens: [quoted, 'beach'], isAdvanced: false,
+  })
+})
+test('handles long unterminated escaped quotes without regex backtracking', () => {
+  const keyword = '"' + '\\"'.repeat(100_000) + ' && beach'
+  expect(parseKeywordQuery(keyword).mode).toBe('AND')
+})

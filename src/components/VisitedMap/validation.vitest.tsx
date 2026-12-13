@@ -36,3 +36,18 @@ it('shows warnings with context and no automatic metadata changes', () => {
   expect(screen.getByText('1 location warning')).toBeTruthy()
   expect(screen.getByText(/Possible match: “Ontario”/)).toBeTruthy()
 })
+
+it.each([{ countries: [] }, { countries: [visit('France', [])] }])('finishes cold validation without supported visits: %j', ({ countries }) => {
+  render(<ValidationWarnings countries={countries} loaded={{}} />)
+  expect(screen.queryByRole('status')).toBeNull()
+  expect(screen.getByText('No issues found in the names checked.')).toBeTruthy()
+})
+it('ignores unrelated pending and failed datasets and resolves aliases', () => {
+  render(<ValidationWarnings countries={[visit('Canadá', [])]} loaded={{ Canada: { data: Canada }, Japan: { error: true } }} />)
+  expect(screen.queryByRole('status')).toBeNull()
+  expect(screen.getByText('No issues found in the names checked.')).toBeTruthy()
+})
+it('reports pending validation only for a supported visit', () => {
+  render(<ValidationWarnings countries={[visit('Canada', [])]} loaded={{}} />)
+  expect(screen.getByRole('status').textContent).toBe('Checking region names…')
+})

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 
-import { handleMediaRequest } from './index'
+import worker, { handleMediaRequest } from './index'
 import {
   createPrivateMediaEntry,
   createPrivateMediaIdentity,
@@ -62,4 +62,13 @@ describe('private media Worker', () => {
     expect(response.headers.get('Cache-Control')).toBe('private, no-store')
     expect(get).toHaveBeenCalledWith(entry.objectKey)
   })
+})
+
+test('ignores the Cloudflare execution context at the deployed entry point', async () => {
+  const response = await Reflect.apply(worker.fetch, worker, [
+    new Request('https://history.example/media/unknown?v=x', {
+      headers: { 'Cf-Access-Jwt-Assertion': 'valid' },
+    }), environment, { waitUntil: vi.fn(), passThroughOnException: vi.fn() },
+  ])
+  expect(response.status).toBe(404)
 })

@@ -1,10 +1,11 @@
+import { z } from 'zod'
+import { generatedGallerySchema } from '../types/generated'
 import type { Gallery, XmlItem } from '../types/common'
 import { getPrimaryFilename } from '../utils'
 
-export const privateMediaSchemaVersion = 1 as const
-export const privateMediaVariants = ['photo', 'thumb'] as const
-
-export type PrivateMediaVariant = (typeof privateMediaVariants)[number]
+export const privateMediaSchemaVersion = 1
+export type PrivateMediaVariant = 'photo' | 'thumb'
+export const privateMediaVariants: readonly PrivateMediaVariant[] = ['photo', 'thumb']
 
 export type PrivateMediaIdentity = {
   gallery: Gallery;
@@ -34,7 +35,7 @@ export const emptyPrivateMediaManifest: PrivateMediaManifest = {
 }
 
 function isPrivateMediaVariant(value: unknown): value is PrivateMediaVariant {
-  return typeof value === 'string' && privateMediaVariants.includes(value as PrivateMediaVariant)
+  return value === 'photo' || value === 'thumb'
 }
 
 function isOpaqueMediaId(value: unknown): value is string {
@@ -98,7 +99,7 @@ export function parsePrivateMediaManifest(value: unknown): PrivateMediaManifest 
     throw new Error('Private media manifest must be an object')
   }
 
-  const candidate = value as Partial<PrivateMediaManifest>
+  const candidate = z.record(z.string(), z.unknown()).parse(value)
   if (candidate.schemaVersion !== privateMediaSchemaVersion) {
     throw new Error(`Unsupported private media manifest schema version: ${candidate.schemaVersion}`)
   }
@@ -110,7 +111,7 @@ export function parsePrivateMediaManifest(value: unknown): PrivateMediaManifest 
   const ids = new Set<string>()
   const entries = candidate.entries.map((entry): PrivateMediaEntry => {
     if (typeof entry !== 'object' || entry === null) throw new Error('Private media manifest entry must be an object')
-    const parsed = entry as Partial<PrivateMediaEntry>
+    const parsed = z.record(z.string(), z.unknown()).parse(entry)
     if (typeof parsed.gallery !== 'string' || typeof parsed.filename !== 'string' || !isPrivateMediaVariant(parsed.variant)) {
       throw new Error('Private media manifest entry has an invalid identity')
     }
@@ -122,7 +123,7 @@ export function parsePrivateMediaManifest(value: unknown): PrivateMediaManifest 
     }
 
     const identity: PrivateMediaIdentity = {
-      gallery: parsed.gallery as Gallery,
+      gallery: generatedGallerySchema.parse(parsed.gallery),
       filename: parsed.filename,
       variant: parsed.variant,
     }
@@ -155,11 +156,28 @@ export function parsePrivateMediaManifest(value: unknown): PrivateMediaManifest 
   }
 }
 
+// Manifests are snapshots. Reuse their indexes for every photo/thumb lookup.
+const manifestIndexes = new WeakMap<PrivateMediaManifest, {
+  byIdentity: Map<string, PrivateMediaEntry>;
+  byId: Map<string, PrivateMediaEntry>;
+}>()
+
+function indexesFor(manifest: PrivateMediaManifest) {
+  let indexes = manifestIndexes.get(manifest)
+  if (!indexes) {
+    indexes = {
+      byIdentity: new Map(manifest.entries.map(entry => [privateMediaIdentityKey(entry), entry])),
+      byId: new Map(manifest.entries.map(entry => [entry.id, entry])),
+    }
+    manifestIndexes.set(manifest, indexes)
+  }
+  return indexes
+}
+
 export function findPrivateMediaEntry(manifest: PrivateMediaManifest, identity: PrivateMediaIdentity) {
-  const identityKey = privateMediaIdentityKey(identity)
-  return manifest.entries.find(entry => privateMediaIdentityKey(entry) === identityKey) ?? null
+  return indexesFor(manifest).byIdentity.get(privateMediaIdentityKey(identity)) ?? null
 }
 
 export function findPrivateMediaEntryById(manifest: PrivateMediaManifest, id: string) {
-  return manifest.entries.find(entry => entry.id === id) ?? null
+  return indexesFor(manifest).byId.get(id) ?? null
 }
