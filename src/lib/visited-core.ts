@@ -300,9 +300,11 @@ export function formatVisitedYears(years: string[]) {
   return ranges.join(', ')
 }
 
-export function buildVisitedDataFromItems(items: Pick<Item, 'city' | 'filename' | 'photoDate'>[]): CountryVisit[] {
+export function buildVisitedDataFromItems(
+  items: Pick<Item, 'city' | 'filename' | 'photoDate'>[],
+  regionCountryIndex = buildVisitedRegionCountryIndex(items),
+): CountryVisit[] {
   const visited = new Map<string, VisitAccumulator>()
-  const regionCountryIndex = buildVisitedRegionCountryIndex(items)
 
   items.forEach((item) => {
     const year = itemYear(item)

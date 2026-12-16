@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { connection } from 'next/server'
 import { Suspense } from 'react'
 import Link from '../../../src/components/Link'
 import VisitedMapLayout from '../../../src/components/VisitedMap'
@@ -16,6 +17,7 @@ import type { RegionVisit } from '../../../src/lib/visited'
 import { formatVisitedYears, getVisitedData } from '../../../src/lib/visited'
 import type { Gallery as GalleryName, VisitedPlace } from '../../../src/types/common'
 import styles from './styles.module.css'
+import CountryNames from './CountryNames'
 
 export async function generateStaticParams() {
   return generateGalleryStaticParams()
@@ -54,11 +56,14 @@ export default function VisitedServer(props: RouteParamsProps<GalleryParams>) {
 
 async function VisitedServerContent(props: RouteParamsProps<GalleryParams>) {
   const { gallery } = await props.params
-  const countries = await getVisitedData(gallery)
+  await connection()
+  const { countries, recent, start, end } = await getVisitedData(gallery, new Date())
+  const dates = new Intl.DateTimeFormat('en-CA', { dateStyle: 'medium', timeZone: 'UTC' })
 
   return (
     <main className={styles.page}>
       <VisitedMapLayout countries={countries}>
+        <a className={styles.jump} href="#past-10-years">Past 10 years</a>
         <h1>Countries</h1>
         <ol className={styles.countries}>
           {countries.map(country => (
@@ -95,6 +100,27 @@ async function VisitedServerContent(props: RouteParamsProps<GalleryParams>) {
           ))}
         </ol>
       </VisitedMapLayout>
+      <section className={styles.recent} aria-labelledby="past-10-years">
+        <h2 id="past-10-years">Countries visited in the past 10 years</h2>
+        <p>
+          <strong>{recent.length} {recent.length === 1 ? 'country' : 'countries'}</strong>
+          {' · '}{dates.formatRange(start, end)}
+        </p>
+        {recent.length > 0 ? (
+          <>
+            <CountryNames names={recent.map(({ country }) => country).join(', ')} />
+            <ul className={styles.recentList}>
+              {recent.map(({ country, years, filter }) => (
+                <li key={country}>
+                  <Link href={buildVisitedHref(gallery, filter)}>{country}</Link>
+                  <span>{formatVisitedYears(years)}</span>
+                </li>
+              ))}
+            </ul>
+            <p className={styles.note}>Select a country to see its photos from all years.</p>
+          </>
+        ) : <p>No dated photos with a country were found in this period.</p>}
+      </section>
     </main>
   )
 }

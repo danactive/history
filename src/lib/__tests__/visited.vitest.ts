@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import {
   buildVisitedKeywordOptions,
+  buildVisitedPageData,
   buildVisitedDataFromItems,
   buildVisitedRegionCountryIndex,
   formatVisitedPlace,
@@ -10,6 +11,30 @@ import {
 } from '../visited'
 
 describe('visited location aggregation', () => {
+  test('includes both ends of the rolling decade and groups recent years by country', () => {
+    const data = buildVisitedPageData([
+      { city: 'Spain', filename: '2016-12-15-01.jpg', photoDate: null },
+      { city: 'USA', filename: '2016-12-16-01.jpg', photoDate: null },
+      { city: 'US', filename: '2020-01-01.jpg', photoDate: '2026-12-16' },
+      { city: 'Canada', filename: ['2021-01-01.jpg'], photoDate: null },
+      { city: 'Japan', filename: '2020-01-01.jpg', photoDate: '2026-12-17' },
+      { city: 'France', filename: '2020-02-31.jpg', photoDate: null },
+      { city: 'Cockpit, Pacific Ocean, Aeroplane', filename: '2019-04-01.jpg', photoDate: null },
+      { city: 'Atlantic Ocean, Ship', filename: '2021-11-01.jpg', photoDate: null },
+    ], new Date(2026, 11, 16))
+    expect(data.recent.map(({ country, years }) => [country, years])).toEqual([
+      ['Canada', ['2021']], ['USA', ['2016', '2026']],
+    ])
+    expect(data.countries.some(visit => visit.country === 'Spain')).toBe(true)
+    expect(data.countries.some(visit => visit.country === 'Aeroplane')).toBe(true)
+  })
+
+  test('clamps a leap-day cutoff and handles an empty decade', () => {
+    const data = buildVisitedPageData([], new Date(2024, 1, 29))
+    expect(data.start.toISOString().slice(0, 10)).toBe('2014-02-28')
+    expect(data.recent).toEqual([])
+  })
+
   test('groups explicit photo_city values by country, region, and year without fixed subdivision lists', () => {
     const result = buildVisitedDataFromItems([
       { city: 'Saskatoon, SK, Canada', filename: '1987-01-01-01.jpg', photoDate: null },
