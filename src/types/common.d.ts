@@ -13,6 +13,8 @@ type AlbumMeta = {
   clusterMaxZoom?: string,
 }
 
+type AlbumName = NonNullable<AlbumMeta['albumName']>
+
 type XmlMeta = {
   gallery?: Gallery,
   albumName?: string,
@@ -75,7 +77,7 @@ type XmlCaseItem<TCamelCase extends boolean = true> = {
   },
   type?: 'video' | 'photo',
   size?: { w: string, h: string },
-  filename: string | string[],
+  filename: Item['filename'];
   search?: string,
   geo?: {
     lat: string,
@@ -152,13 +154,13 @@ interface ServerSidePhotoItem extends Item {
 }
 
 interface ServerSideTodayItem extends Item {
-  album?: NonNullable<AlbumMeta['albumName']>;
+  album?: AlbumName;
   corpus: string;
   coordinateAccuracy: NonNullable<AlbumMeta['geo']>['zoom'];
 }
 
 interface ServerSideAllItem extends Item {
-  album?: NonNullable<AlbumMeta['albumName']>;
+  album?: AlbumName;
   gallery: Gallery;
   corpus: string;
   coordinateAccuracy: NonNullable<AlbumMeta['geo']>['zoom'];
@@ -200,6 +202,7 @@ type RawXmlAlbum = XmlCaseAlbum<false>
 export type {
   Gallery,
   AlbumMeta,
+  AlbumName,
   XmlMeta,
   Album,
   AlbumsBody,

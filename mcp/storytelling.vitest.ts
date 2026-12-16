@@ -1,4 +1,5 @@
 import { InMemoryTransport } from '@modelcontextprotocol/server'
+import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import * as z from 'zod/v4'
 import packageJson from '../package.json' with { type: 'json' }
@@ -121,13 +122,13 @@ const getPromptResultSchema = z.object({
 const getGalleries = vi.hoisted(() => vi.fn())
 const getAlbums = vi.hoisted(() => vi.fn())
 const getAlbum = vi.hoisted(() => vi.fn())
-const buildAlbumDetailsText = vi.hoisted(() => vi.fn())
+const buildAlbumDetails = vi.hoisted(() => vi.fn())
 const buildGalleriesDetailsText = vi.hoisted(() => vi.fn())
 const buildGalleryDetailsText = vi.hoisted(() => vi.fn())
 const buildGalleryInventoryText = vi.hoisted(() => vi.fn())
 const buildPeopleInventoryText = vi.hoisted(() => vi.fn())
-const buildDateDetailsText = vi.hoisted(() => vi.fn())
-const buildPersonDetailsText = vi.hoisted(() => vi.fn())
+const buildDateDetails = vi.hoisted(() => vi.fn())
+const resolvePersonResource = vi.hoisted(() => vi.fn())
 const getStorytellingDefaultGallery = vi.hoisted(() => vi.fn())
 const searchStoryMoments = vi.hoisted(() => vi.fn())
 
@@ -144,13 +145,13 @@ vi.mock('../src/lib/albums', () => ({
 }))
 
 vi.mock('../src/lib/storytelling', () => ({
-  buildAlbumDetailsText,
-  buildDateDetailsText,
+  buildAlbumDetails,
+  buildDateDetails,
   buildGalleriesDetailsText,
   buildGalleryDetailsText,
   buildGalleryInventoryText,
   buildPeopleInventoryText,
-  buildPersonDetailsText,
+  resolvePersonResource,
   getStorytellingDefaultGallery,
   searchStoryMoments,
 }))
@@ -334,16 +335,50 @@ afterEach(async () => {
   }
 })
 
+const albumStoryFixture = {
+  summary: 'Album summary',
+  gallery: 'demo',
+  album: 'trip',
+  places: ['Nagoya'],
+  personCounts: [{ name: 'Mister Gingerbread', count: 23 }],
+}
+const albumHrefFixture = 'http://localhost:3030/demo/trip'
+const personFixture = {
+  name: 'Mister Gingerbread',
+  dateOfBirth: null,
+  appearances: 3,
+  firstSeen: '2024-01-02',
+  lastSeen: '2024-02-03',
+  albums: ['trip'],
+}
+const personAlbumsFixture = [{ name: 'trip', keywords: ['Nagoya Castle', 'Atsuta Shrine'], popularKeywords: ['Nagoya Castle'] }]
+const personHrefFixture = 'http://localhost:3030/demo/persons?query=person%3AMister+Gingerbread'
+const dateStoryFixture = {
+  summary: 'On this day summary',
+  monthDay: '01-02',
+  totalMatches: 1,
+  matches: [{ album: 'trip', date: '2024-01-02', title: 'On this day memory' }],
+}
+const dateContextFixture = {
+  years: '2024',
+  locations: ['Nagoya'],
+  persons: [],
+  popularKeywords: [],
+  keywordTags: [],
+  galleryKeywords: [{ name: 'trip', keywords: ['Nagoya Castle', 'Atsuta Shrine'] }],
+}
+const dateHrefFixture = 'http://localhost:3030/demo/today?day=01-02'
+
 beforeEach(() => {
   getGalleries.mockReset()
   getAlbums.mockReset()
-  buildAlbumDetailsText.mockReset()
+  buildAlbumDetails.mockReset()
   buildGalleriesDetailsText.mockReset()
   buildGalleryDetailsText.mockReset()
   buildPeopleInventoryText.mockReset()
-  buildPersonDetailsText.mockReset()
+  resolvePersonResource.mockReset()
   getStorytellingDefaultGallery.mockReset()
-  buildDateDetailsText.mockReset()
+  buildDateDetails.mockReset()
   searchStoryMoments.mockReset()
 
   getGalleries.mockResolvedValue({ galleries: ['demo', 'public'] })
@@ -450,38 +485,52 @@ beforeEach(() => {
     'People: 1',
     '- Mister Gingerbread (3 appearances)',
   ].join('\n'))
-  buildAlbumDetailsText.mockResolvedValue([
-    'Album summary',
-    'Places: Nagoya',
-    'Persons: Mister Gingerbread (23)',
-    'Gallery keywords:',
-    '- trip: Nagoya Castle, Atsuta Shrine',
-    'View the graphical interface in a web browser: http://localhost:3030/demo/trip',
-  ].join('\n'))
-  buildPersonDetailsText.mockResolvedValue([
-    'Person Mister Gingerbread',
-    'Gallery is demo',
-    'Appearances: 3',
-    'First seen: 2024-01-02',
-    'Last seen: 2024-02-03',
-    'Date of birth: unknown',
-    'Albums:',
-    '- trip',
-    '  Keywords: Nagoya Castle, Atsuta Shrine',
-    '  Popular keywords: Nagoya Castle (2), Atsuta Shrine (1)',
-    'Gallery keywords:',
-    '- trip: Nagoya Castle, Atsuta Shrine',
-    'View the graphical interface in a web browser: http://localhost:3030/demo/persons?query=person%3AMister+Gingerbread',
-  ].join('\n'))
-  buildDateDetailsText.mockResolvedValue([
-    'On this day summary',
-    'Gallery keywords:',
-    '- trip: Nagoya Castle, Atsuta Shrine',
-    'Matching memories (newest first):',
-    '- 2024-01-02: On this day memory',
-    '  Album: trip',
-    'View the graphical interface in a web browser: http://localhost:3030/demo/today?day=01-02',
-  ].join('\n'))
+  buildAlbumDetails.mockResolvedValue({
+    story: albumStoryFixture,
+    href: albumHrefFixture,
+    text: [
+      'Album summary',
+      'Places: Nagoya',
+      'Persons: Mister Gingerbread (23)',
+      'Gallery keywords:',
+      '- trip: Nagoya Castle, Atsuta Shrine',
+      'View the graphical interface in a web browser: http://localhost:3030/demo/trip',
+    ].join('\n'),
+  })
+  resolvePersonResource.mockResolvedValue({
+    person: personFixture,
+    albums: personAlbumsFixture,
+    href: personHrefFixture,
+    text: [
+      'Person Mister Gingerbread',
+      'Gallery is demo',
+      'Appearances: 3',
+      'First seen: 2024-01-02',
+      'Last seen: 2024-02-03',
+      'Date of birth: unknown',
+      'Albums:',
+      '- trip',
+      '  Keywords: Nagoya Castle, Atsuta Shrine',
+      '  Popular keywords: Nagoya Castle (2), Atsuta Shrine (1)',
+      'Gallery keywords:',
+      '- trip: Nagoya Castle, Atsuta Shrine',
+      'View the graphical interface in a web browser: http://localhost:3030/demo/persons?query=person%3AMister+Gingerbread',
+    ].join('\n'),
+  })
+  buildDateDetails.mockResolvedValue({
+    story: dateStoryFixture,
+    context: dateContextFixture,
+    href: dateHrefFixture,
+    text: [
+      'On this day summary',
+      'Gallery keywords:',
+      '- trip: Nagoya Castle, Atsuta Shrine',
+      'Matching memories (newest first):',
+      '- 2024-01-02: On this day memory',
+      '  Album: trip',
+      'View the graphical interface in a web browser: http://localhost:3030/demo/today?day=01-02',
+    ].join('\n'),
+  })
   searchStoryMoments.mockResolvedValue({
     summary: 'Found 1 story candidate from 2 scanned items.',
     filtersApplied: {
@@ -732,13 +781,37 @@ describe('storytelling MCP server', () => {
     expect(gallery.contents[0]?.text).toContain('history://gallery/demo?page=N&limit=10')
   })
 
+  test('serves the media viewer app as inline module scripts that parse', async () => {
+    const client = await createConnection()
+
+    await client.initialize()
+    const mediaViewer = await client.readResource('ui://history/media-viewer.html')
+    const html = mediaViewer.contents[0]?.text ?? ''
+    const scripts = [...html.matchAll(/<script type="module">([\s\S]*?)<\/script>/g)].map(match => match[1] ?? '')
+
+    // App iframes run under `script-src 'self' 'unsafe-inline'`, so the runtime must be inline, not a blob: import.
+    expect(html).not.toContain('createObjectURL')
+    expect(scripts).toHaveLength(2)
+    expect(scripts[0]).toContain('globalThis.__historyExtApps=')
+    expect(scripts[1]).toContain('globalThis.__historyExtApps')
+
+    // A template-literal escape such as '\n' would split a string literal in the emitted script.
+    for (const script of scripts) {
+      const { diagnostics } = ts.transpileModule(script.replace(/<\\\/script/g, '</script'), {
+        reportDiagnostics: true,
+        compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
+      })
+      expect(diagnostics?.map(diagnostic => diagnostic.messageText)).toEqual([])
+    }
+  })
+
   test('returns album details through a tool', async () => {
     const client = await createConnection()
 
     await client.initialize()
     const output = await client.callTool('get_album_story', { gallery: 'demo', album: 'trip' })
 
-    expect(buildAlbumDetailsText).toHaveBeenCalledWith('demo', 'trip', 8)
+    expect(buildAlbumDetails).toHaveBeenCalledWith('demo', 'trip', 8)
     expect(output.content).toEqual([{ type: 'text', text: [
       'Album summary',
       'Places: Nagoya',
@@ -751,6 +824,8 @@ describe('storytelling MCP server', () => {
       gallery: 'demo',
       album: 'trip',
       requestedAlbum: 'trip',
+      href: albumHrefFixture,
+      story: albumStoryFixture,
     })
   })
 
@@ -780,11 +855,13 @@ describe('storytelling MCP server', () => {
     await client.initialize()
     const output = await client.callTool('get_album_story', { gallery: 'demo', album: 'Nagoya Castle' })
 
-    expect(buildAlbumDetailsText).toHaveBeenCalledWith('demo', 'trip', 8)
+    expect(buildAlbumDetails).toHaveBeenCalledWith('demo', 'trip', 8)
     expect(output.structuredContent).toEqual({
       gallery: 'demo',
       album: 'trip',
       requestedAlbum: 'Nagoya Castle',
+      href: albumHrefFixture,
+      story: albumStoryFixture,
     })
   })
 
@@ -837,7 +914,6 @@ describe('storytelling MCP server', () => {
         thumbUrl: 'http://localhost:3030/galleries/demo/media/thumbs/2024/2024-01-02-01.jpg',
         photoUrl: 'http://localhost:3030/galleries/demo/media/photos/2024/2024-01-02-01.jpg',
         mediaUrl: 'http://localhost:3030/galleries/demo/media/photos/2024/2024-01-02-01.jpg',
-        embeddedPreviewUrl: null,
         videoUrls: [],
       },
       previous: null,
@@ -876,7 +952,7 @@ describe('storytelling MCP server', () => {
     await client.initialize()
     await client.callTool('get_album_story', { album: 'trip' })
 
-    expect(buildAlbumDetailsText).toHaveBeenCalledWith('public', 'trip', 8)
+    expect(buildAlbumDetails).toHaveBeenCalledWith('public', 'trip', 8)
   })
 
   test('links the gallery resource when an album is omitted for discovery', async () => {
@@ -885,7 +961,7 @@ describe('storytelling MCP server', () => {
     await client.initialize()
     const output = await client.callTool('get_album_story', { gallery: 'public' })
 
-    expect(buildAlbumDetailsText).not.toHaveBeenCalled()
+    expect(buildAlbumDetails).not.toHaveBeenCalled()
     expect(output.content).toEqual([
       {
         type: 'text',
@@ -903,6 +979,7 @@ describe('storytelling MCP server', () => {
     expect(output.structuredContent).toEqual({
       gallery: 'public',
       resourceUri: 'history://gallery/public',
+      message: 'Read the linked History Gallery resource to discover album names in public, then call get_album_story with the selected album.',
     })
   })
 
@@ -913,7 +990,7 @@ describe('storytelling MCP server', () => {
 
     const onThisDayOutput = await client.callTool('get_on_this_day_story', { monthDay: '01-02' })
 
-    expect(buildDateDetailsText).toHaveBeenCalledWith('public', '01-02', 8)
+    expect(buildDateDetails).toHaveBeenCalledWith('public', '01-02', 8)
     expect(onThisDayOutput.content).toEqual([{ type: 'text', text: [
       'On this day summary',
       'Gallery keywords:',
@@ -926,6 +1003,9 @@ describe('storytelling MCP server', () => {
     expect(onThisDayOutput.structuredContent).toEqual({
       gallery: 'public',
       monthDay: '01-02',
+      href: dateHrefFixture,
+      story: dateStoryFixture,
+      context: dateContextFixture,
     })
   })
 
@@ -935,11 +1015,15 @@ describe('storytelling MCP server', () => {
     await client.initialize()
     const output = await client.callTool('get_person_story', { gallery: 'demo', person: 'Mister Gingerbread' })
 
-    expect(buildPersonDetailsText).toHaveBeenCalledWith('demo', 'Mister Gingerbread')
+    expect(resolvePersonResource).toHaveBeenCalledWith('demo', 'Mister Gingerbread')
     expect(output.content?.[0]?.text).toContain('Person Mister Gingerbread')
     expect(output.structuredContent).toEqual({
       gallery: 'demo',
       person: 'Mister Gingerbread',
+      requestedPerson: 'Mister Gingerbread',
+      href: personHrefFixture,
+      profile: personFixture,
+      albums: personAlbumsFixture,
     })
   })
 
@@ -949,7 +1033,7 @@ describe('storytelling MCP server', () => {
     await client.initialize()
     const output = await client.callTool('get_person_story', { gallery: 'public' })
 
-    expect(buildPersonDetailsText).not.toHaveBeenCalled()
+    expect(resolvePersonResource).not.toHaveBeenCalled()
     expect(output.content).toEqual([
       {
         type: 'text',
@@ -967,12 +1051,13 @@ describe('storytelling MCP server', () => {
     expect(output.structuredContent).toEqual({
       gallery: 'public',
       resourceUri: 'history://people/public',
+      message: 'Read the linked People inventory to discover person names in public, then call get_person_story with the selected person.',
     })
   })
 
   test('returns recoverable tool errors instead of raw protocol failures', async () => {
     const client = await createConnection()
-    buildAlbumDetailsText.mockRejectedValueOnce(new ReferenceError('No album was found'))
+    buildAlbumDetails.mockRejectedValueOnce(new ReferenceError('No album was found'))
 
     await client.initialize()
 

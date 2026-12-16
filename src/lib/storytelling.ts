@@ -361,9 +361,20 @@ export async function buildAlbumStory(gallery: Gallery, album: string, limit = D
   })
 }
 
+export async function buildAlbumDetails(gallery: Gallery, album: string, limit = DEFAULT_LIMIT) {
+  const story = await buildAlbumStory(gallery, album, limit)
+  const href = buildAlbumPageHref(gallery, album)
+
+  return {
+    story,
+    href,
+    text: formatAlbumResourceText(story, href),
+  }
+}
+
 export async function buildAlbumDetailsText(gallery: Gallery, album: string, limit = DEFAULT_LIMIT) {
-  const output = await buildAlbumStory(gallery, album, limit)
-  return formatAlbumResourceText(output, buildAlbumPageHref(gallery, album))
+  const { text } = await buildAlbumDetails(gallery, album, limit)
+  return text
 }
 
 function resolvePersonEntry(output: PersonStoryIndexResult, name: string) {
@@ -468,14 +479,14 @@ async function getResolvedPersonResource(gallery: Gallery, name: string) {
     throw new ReferenceError(`No person named ${name} was found in gallery ${gallery}`)
   }
 
+  const albums = buildPersonAlbumDetails(person.albums, galleryAlbums[gallery].albums, allPeopleItems.items)
+  const href = buildPersonGuiHref(gallery, person.name)
+
   return {
     person,
-    text: formatPersonResourceText(
-      person,
-      gallery,
-      buildPersonAlbumDetails(person.albums, galleryAlbums[gallery].albums, allPeopleItems.items),
-      buildPersonGuiHref(gallery, person.name),
-    ),
+    albums,
+    href,
+    text: formatPersonResourceText(person, gallery, albums, href),
   }
 }
 
@@ -490,7 +501,7 @@ export async function resolvePersonResource(gallery: Gallery, name: string) {
 
 export { buildAlbumPeopleAndKeywordTags, resolveSearchOnlyPersonEntryFromItems }
 
-export async function buildDateDetailsText(gallery: Gallery, monthDay?: string, maxDisplayEntries = DEFAULT_LIMIT) {
+export async function buildDateDetails(gallery: Gallery, monthDay?: string, maxDisplayEntries = DEFAULT_LIMIT) {
   const output = await getOnThisDayStory(gallery, monthDay)
   const displayLimit = clampLimit(maxDisplayEntries)
   const resourceSummary = output.totalMatches > 0
@@ -512,12 +523,13 @@ export async function buildDateDetailsText(gallery: Gallery, monthDay?: string, 
     .slice(0, displayLimit)
     .map(option => option.label)
 
-  return formatOnThisDayResourceText({
+  const story = {
     summary: resourceSummary,
     monthDay: output.monthDay,
     totalMatches: output.totalMatches,
     matches: output.matches,
-  }, buildTodayPageHref(gallery, output.monthDay), {
+  }
+  const context = {
     years,
     locations: locationOptions.slice(0, displayLimit).map(option => option.label),
     persons: personCounts.slice(0, displayLimit),
@@ -527,7 +539,20 @@ export async function buildDateDetailsText(gallery: Gallery, monthDay?: string, 
       galleryAlbums[gallery].albums,
       items.flatMap(item => item.album ? [item.album] : []),
     ),
-  })
+  }
+  const href = buildTodayPageHref(gallery, output.monthDay)
+
+  return {
+    story,
+    context,
+    href,
+    text: formatOnThisDayResourceText(story, href, context),
+  }
+}
+
+export async function buildDateDetailsText(gallery: Gallery, monthDay?: string, maxDisplayEntries = DEFAULT_LIMIT) {
+  const { text } = await buildDateDetails(gallery, monthDay, maxDisplayEntries)
+  return text
 }
 
 export async function getPeopleStoryIndex(gallery: Gallery): Promise<PersonStoryIndexResult> {

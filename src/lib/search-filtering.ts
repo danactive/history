@@ -4,7 +4,7 @@ import {
   getVisitedPlace,
   matchesVisitedPlace,
 } from './visited-core'
-import type { IndexedKeywords, VisitedPlace } from '../types/common'
+import type { IndexedKeywords, Item, VisitedPlace } from '../types/common'
 import { matchCorpus, normalizeSearchValue } from '../utils/search'
 
 export type QueryMode = 'AND' | 'OR' | null
@@ -24,30 +24,58 @@ type SearchableItem = {
 }
 
 type FilenameItem = SearchableItem & {
-  filename: string | string[]
+  filename: Item['filename'];
 }
 
 export function parseKeywordQuery(rawKeyword: string): ParsedKeywordQuery {
   const keyword = rawKeyword.trim()
   if (!keyword) return { mode: null, tokens: [], isAdvanced: false }
 
-  const hasAnd = keyword.includes('&&')
-  const hasOr = keyword.includes('||')
-  const hasGrouping = keyword.includes('(') || keyword.includes(')')
+  // Scan once: retrying a quoted-string regex at every escaped quote can
+  // take quadratic time on an unterminated, user-controlled search term.
+  const characters = keyword.split('')
+  let quoteStart = -1
+  for (let index = 0; index < keyword.length; index++) {
+    const character = keyword[index]
+    if (quoteStart === -1) {
+      if (character === '"') quoteStart = index
+    } else if (character === '\\') {
+      index++
+    } else if (character === '"') {
+      characters.fill(' ', quoteStart, index + 1)
+      quoteStart = -1
+    }
+  }
+  const operators = characters.join('')
+  const hasAnd = operators.includes('&&')
+  const hasOr = operators.includes('||')
+  const hasGrouping = operators.includes('(') || operators.includes(')')
+  const splitTerms = (separator: string) => {
+    const tokens: string[] = []
+    let start = 0
+    let end = operators.indexOf(separator)
+    while (end !== -1) {
+      tokens.push(keyword.slice(start, end).trim())
+      start = end + separator.length
+      end = operators.indexOf(separator, start)
+    }
+    tokens.push(keyword.slice(start).trim())
+    return tokens.filter(Boolean)
+  }
 
   if (hasGrouping || (hasAnd && hasOr)) {
     return { mode: null, tokens: [keyword], isAdvanced: true }
   }
 
   if (hasAnd) {
-    const tokens = keyword.split('&&').map(t => t.trim()).filter(Boolean)
+    const tokens = splitTerms('&&')
     return tokens.length > 0
       ? { mode: 'AND', tokens, isAdvanced: false }
       : { mode: null, tokens: [keyword], isAdvanced: true }
   }
 
   if (hasOr) {
-    const tokens = keyword.split('||').map(t => t.trim()).filter(Boolean)
+    const tokens = splitTerms('||')
     return tokens.length > 0
       ? { mode: 'OR', tokens, isAdvanced: false }
       : { mode: null, tokens: [keyword], isAdvanced: true }

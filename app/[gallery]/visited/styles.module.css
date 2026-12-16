@@ -1,5 +1,4 @@
 .page {
-  max-width: 48rem;
   padding: 1rem 0 3rem;
 }
 
@@ -33,4 +32,55 @@
 
 .regions {
   padding-left: 1.4rem;
+}
+
+.jump {
+  display: inline-block;
+  margin-left: 1rem;
+}
+
+.recent {
+  margin-top: 2rem;
+  border-top: 1px solid #606060;
+}
+
+.recent h2 {
+  scroll-margin-top: 5rem;
+  margin-bottom: 0.5rem;
+}
+
+.recent strong {
+  color: #ffdab0;
+}
+
+.names {
+  line-height: 1.6;
+  user-select: all;
+}
+
+.copyStatus {
+  margin-left: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.recentList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0 2rem;
+  padding: 0;
+  list-style: none;
+}
+
+.recentList li {
+  display: grid;
+  align-content: start;
+  gap: 0.3rem;
+  border-top: 1px solid #606060;
+  padding: 0.85rem 0;
+  overflow-wrap: anywhere;
+}
+
+.recentList span, .note {
+  font-size: 0.875rem;
+  line-height: 1.5;
 }
